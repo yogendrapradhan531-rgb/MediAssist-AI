@@ -1,0 +1,46 @@
+# One-command setup:  copy .env.docker.example to .env, fill it in, then:
+#   docker compose up --build
+#   docker compose exec backend python seed.py      (first time: creates the admin doctor)
+# App: http://localhost:5500   API docs: http://localhost:8000/docs
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mediassist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: mediassist
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mediassist"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://mediassist:${POSTGRES_PASSWORD}@db:5432/mediassist
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      FILE_ENCRYPTION_KEY: ${FILE_ENCRYPTION_KEY:?set FILE_ENCRYPTION_KEY in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ALLOWED_ORIGINS: http://localhost:5500
+      AI_DEIDENTIFY: "1"
+      REQUIRE_REGISTRATION_NUMBER: ${REQUIRE_REGISTRATION_NUMBER:-0}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend-react
+      args:
+        VITE_API_BASE: http://localhost:8000
+    depends_on:
+      - backend
+    ports:
+      - "5500:80"
+
+volumes:
+  pgdata:

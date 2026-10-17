@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Stethoscope, Upload } from "lucide-react";
+import { Stethoscope, KeyRound } from "lucide-react";
 import { api } from "../lib/api";
+import LabReportUploader from "../components/LabReportUploader";
 
 export default function PatientIntake() {
   const [form, setForm] = useState({
@@ -14,29 +15,23 @@ export default function PatientIntake() {
     current_medications: "",
   });
   const [status, setStatus] = useState(null); // { type: 'success'|'error', text }
-  const [patients, setPatients] = useState([]);
-  const [lastPatientId, setLastPatientId] = useState(null);
-  const [labFile, setLabFile] = useState(null);
-  const [labStatus, setLabStatus] = useState(null);
-
-  const loadPatients = () => {
-    api.listPatients().then(setPatients).catch(() => {});
-  };
-
-  useEffect(() => {
-    loadPatients();
-  }, []);
+  const [submitting, setSubmitting] = useState(false);
+  const [consent, setConsent] = useState(false);
+  // { id, full_name, access_code } for the submission just made (never other patients' data)
+  const [submitted, setSubmitted] = useState(null);
 
   const update = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const submit = async (e) => {
     e.preventDefault();
     setStatus(null);
+    setSubmitting(true);
     try {
-      const payload = { ...form, age: parseInt(form.age, 10) };
+      const payload = { ...form, age: parseInt(form.age, 10), consent };
       const created = await api.createPatient(payload);
       setStatus({ type: "success", text: "Intake submitted successfully." });
-      setLastPatientId(created.id);
+      setSubmitted(created);
+      setConsent(false);
       setForm({
         full_name: "",
         age: "",
@@ -46,20 +41,10 @@ export default function PatientIntake() {
         medical_history: "",
         current_medications: "",
       });
-      loadPatients();
     } catch (err) {
       setStatus({ type: "error", text: err.message });
-    }
-  };
-
-  const uploadLab = async () => {
-    if (!labFile || !lastPatientId) return;
-    setLabStatus(null);
-    try {
-      await api.uploadLabReport(lastPatientId, labFile);
-      setLabStatus({ type: "success", text: "Lab report uploaded and OCR-processed." });
-    } catch (err) {
-      setLabStatus({ type: "error", text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -145,11 +130,30 @@ export default function PatientIntake() {
             />
           </Field>
 
+          <label className="flex items-start gap-2 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <input
+              type="checkbox"
+              required
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              I have read the{" "}
+              <Link to="/privacy" target="_blank" className="text-blue-800 font-semibold underline">
+                privacy notice
+              </Link>{" "}
+              and agree that my information and lab reports are used to prepare a draft for a doctor, including
+              processing by an AI service with my name and contact details removed.
+            </span>
+          </label>
+
           <button
             type="submit"
-            className="w-full bg-blue-900 hover:bg-blue-950 text-white font-semibold py-3 rounded-lg transition"
+            disabled={submitting || !consent}
+            className="w-full bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-semibold py-3 rounded-lg transition"
           >
-            Submit Intake
+            {submitting ? "Submitting…" : "Submit Intake"}
           </button>
         </form>
 
@@ -159,47 +163,42 @@ export default function PatientIntake() {
           </p>
         )}
 
-        {lastPatientId && (
-          <div className="mt-5 border border-dashed border-slate-300 rounded-lg p-4">
-            <p className="text-sm font-semibold text-slate-700 mb-2 flex items-center gap-1">
-              <Upload size={14} /> Optional: attach a lab report (Phase 4 / OCR)
+        {submitted && (
+          <div className="mt-5 bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm">
+            <p className="font-semibold text-amber-900 flex items-center gap-1.5 mb-2">
+              <KeyRound size={15} /> Save these details to check your result
             </p>
-            <input
-              type="file"
-              accept=".png,.jpg,.jpeg,.pdf"
-              onChange={(e) => setLabFile(e.target.files[0])}
-              className="text-xs mb-2"
-            />
-            <button
-              onClick={uploadLab}
-              type="button"
-              className="block text-xs bg-slate-700 hover:bg-slate-800 text-white px-3 py-1.5 rounded"
-            >
-              Upload & Extract Text
-            </button>
-            {labStatus && (
-              <p className={`mt-2 text-xs ${labStatus.type === "success" ? "text-green-700" : "text-red-600"}`}>
-                {labStatus.text}
-              </p>
-            )}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-slate-700">
+              <dt>Reference number</dt>
+              <dd className="font-mono font-bold text-slate-900">{submitted.id}</dd>
+              <dt>Access code</dt>
+              <dd className="font-mono font-bold text-slate-900 tracking-wider">{submitted.access_code}</dd>
+            </dl>
+            <p className="text-xs text-amber-800 mt-2">
+              The access code is shown only once. Use both on the{" "}
+              <Link to="/status" className="font-semibold underline">
+                Check My Result
+              </Link>{" "}
+              page to add more lab reports or see the doctor&rsquo;s advice once your case is reviewed.
+            </p>
           </div>
         )}
 
-        <h2 className="text-blue-900 font-semibold mt-8 mb-2 text-sm">Recent Submissions</h2>
-        <div className="space-y-2">
-          {patients.slice(0, 5).map((p) => (
-            <div key={p.id} className="border border-slate-200 rounded-lg px-3 py-2 text-sm">
-              <span className="font-semibold text-blue-900">{p.full_name}</span>{" "}
-              <span className="text-slate-500">
-                ({p.age}, {p.gender}) &mdash; {p.status}
-              </span>
-              <div className="text-slate-600 text-xs mt-0.5">Symptoms: {p.symptoms}</div>
-            </div>
-          ))}
-          {patients.length === 0 && <p className="text-xs text-slate-400">No submissions yet.</p>}
-        </div>
+        {submitted && (
+          <div className="mt-5">
+            {/* keyed by patient so a new submission starts with an empty uploader */}
+            <LabReportUploader key={submitted.id} patientId={submitted.id} accessCode={submitted.access_code} />
+            <p className="text-xs text-slate-500 mt-2">
+              Don&rsquo;t have them now? You can add reports later from the Check My Result page, until the doctor
+              has reviewed your case.
+            </p>
+          </div>
+        )}
 
-        <div className="text-center mt-6">
+        <div className="flex justify-between mt-8">
+          <Link to="/status" className="text-blue-800 text-xs font-semibold hover:underline">
+            Check My Result &rarr;
+          </Link>
           <Link to="/doctor/login" className="text-blue-800 text-xs font-semibold hover:underline">
             Doctor Portal &rarr;
           </Link>

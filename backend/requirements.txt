@@ -1,14 +1,18 @@
-fastapi==0.115.0
-uvicorn[standard]==0.30.6
-sqlalchemy==2.0.35
-pydantic==2.9.2
-python-jose[cryptography]==3.3.0
+# Minimum versions, not exact pins, so pip can pick builds that have ready-made
+# Windows/Mac/Linux wheels for your Python version (no C++ compiler needed).
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0.35,<3
+pydantic>=2.9,<3
+python-jose[cryptography]>=3.3
 passlib[bcrypt]==1.7.4
-bcrypt==4.0.1
-requests==2.32.3
-python-multipart==0.0.9
-pg8000
-pytesseract==0.3.13
-pillow==10.4.0
-pypdf==5.0.1
-pdf2image==1.17.0
+bcrypt>=4.0.1,<5          # bcrypt 5 breaks passlib 1.7.4
+requests>=2.32
+python-multipart>=0.0.9
+psycopg2-binary>=2.9.10   # only needed for PostgreSQL; 2.9.9 has no wheels for Python 3.13+
+pytesseract>=0.3.13
+pillow>=10.4
+pypdf>=5
+pdf2image>=1.17
+cryptography>=42
+alembic>=1.13
