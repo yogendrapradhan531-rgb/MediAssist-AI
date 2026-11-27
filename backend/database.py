@@ -10,7 +10,7 @@ The schema is managed with Alembic migrations (backend/migrations). On startup t
 """
 
 import os
-from sqlalchemy import MetaData, create_engine, inspect, text
+from sqlalchemy import MetaData, create_engine, event, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,9 +31,19 @@ if DATABASE_URL.startswith("postgres://"):
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
 
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
+connect_args = {"check_same_thread": False, "timeout": 15} if _IS_SQLITE else {}
 
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+
+if _IS_SQLITE:
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite(dbapi_conn, _connection_record):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 # Predictable constraint/index names, so future migrations can alter them (SQLite needs names in batch mode).
 NAMING_CONVENTION = {

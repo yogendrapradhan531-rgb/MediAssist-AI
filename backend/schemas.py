@@ -9,8 +9,21 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+import triage
+
 # Bump this when the privacy notice text changes; stored with each patient's consent.
 CONSENT_VERSION = "2026-10"
+
+
+def _canonical_specialty(value: str | None) -> str | None:
+    """Blank -> None. A known specialty (or a common alias such as "cardiologist") -> its official
+    name. Anything else is rejected so typos can't silently send a case to the wrong department."""
+    if value is None or not value.strip():
+        return None
+    name = triage.normalize_specialty(value)
+    if name is None:
+        raise ValueError(f"Unknown specialty. Choose one of: {', '.join(triage.SPECIALTIES)}.")
+    return name
 
 
 class PatientCreate(BaseModel):
@@ -21,7 +34,16 @@ class PatientCreate(BaseModel):
     symptoms: str = Field(..., min_length=3, max_length=5000)
     medical_history: str | None = Field(None, max_length=5000)
     current_medications: str | None = Field(None, max_length=5000)
+    # Optional department chosen by the patient. Blank or "auto" lets the symptoms decide (triage.py).
+    specialty: str | None = Field(None, max_length=50)
     consent: bool = Field(..., description="Patient agreed to the privacy notice (required)")
+
+    @field_validator("specialty")
+    @classmethod
+    def specialty_known(cls, v: str | None) -> str | None:
+        if v is not None and v.strip().lower() == "auto":
+            return None
+        return _canonical_specialty(v)
 
     @field_validator("consent")
     @classmethod
@@ -44,8 +66,24 @@ class PatientOut(BaseModel):
     symptoms: str
     medical_history: str | None = None
     current_medications: str | None = None
+    specialty: str | None = None  # None on very old rows = General Medicine
+    routing_reason: str | None = None
     status: str
     created_at: datetime
+
+
+class TransferRequest(BaseModel):
+    """A doctor moves a case to another department."""
+    specialty: str = Field(..., max_length=50)
+    reason: str = Field(..., min_length=3, max_length=150)
+
+    @field_validator("specialty")
+    @classmethod
+    def specialty_known(cls, v: str) -> str:
+        name = _canonical_specialty(v)
+        if name is None:
+            raise ValueError("Choose a specialty to transfer the case to.")
+        return name
 
 
 class PatientCreated(BaseModel):
@@ -54,6 +92,8 @@ class PatientCreated(BaseModel):
     full_name: str
     status: str
     access_code: str
+    specialty: str
+    routing_reason: str | None = None
 
 
 class DraftOut(BaseModel):
@@ -109,10 +149,23 @@ class DoctorCreate(BaseModel):
     registration_number: str | None = Field(None, max_length=50)
     role: Literal["doctor", "admin"] = "doctor"
 
+    @field_validator("specialization")
+    @classmethod
+    def specialization_known(cls, v: str | None) -> str | None:
+        return _canonical_specialty(v)  # blank -> None (= General Medicine); aliases are normalised
+
 
 class DoctorSelfUpdate(BaseModel):
     registration_number: str | None = Field(None, max_length=50)
     specialization: str | None = Field(None, max_length=100)
+
+    @field_validator("specialization")
+    @classmethod
+    def specialization_known(cls, v: str | None) -> str | None:
+        # "" is kept (not turned into None) because update_me treats "" as "clear my specialization"
+        if v is not None and not v.strip():
+            return ""
+        return _canonical_specialty(v)
 
 
 class DoctorActiveUpdate(BaseModel):

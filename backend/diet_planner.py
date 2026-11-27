@@ -18,16 +18,17 @@ import re
 # 1. Reading lab values out of OCR text
 # ---------------------------------------------------------------------------
 _LAB_PATTERNS = {
-    "hba1c": r"(?:hba1c|hb\s*a1c|glycated\s+ha?emoglobin|glycosylated\s+ha?emoglobin)\D{0,20}?(\d{1,2}(?:\.\d{1,2})?)",
-    "glucose": r"((?:fasting|fbs|random|rbs|pp|post[- ]?prandial)?[^\n\d]{0,25}?glucose[^\n\d]{0,30}?)(\d{2,3}(?:\.\d)?)",
-    "creatinine": r"creatinine\D{0,20}?(\d(?:\.\d{1,2})?)",
-    "hemoglobin": r"(?<!glyco)(?<!glycated )(?<!glycosylated )(?:ha?emoglobin|\bhb\b)(?!\s*a1c)\D{0,15}?(\d{1,2}(?:\.\d{1,2})?)",
-    "total_cholesterol": r"(?:total\s+)?(?<!hdl )(?<!ldl )(?<!vldl )cholesterol(?:,?\s*total)?\D{0,15}?(\d{2,3})",
-    "ldl": r"\bldl\b[^\n\d]{0,25}?(\d{2,3})",
-    "triglycerides": r"triglycerides?\D{0,15}?(\d{2,4})",
-    "potassium": r"potassium\D{0,15}?(\d(?:\.\d{1,2})?)",
-    "uric_acid": r"uric\s+acid\D{0,15}?(\d{1,2}(?:\.\d{1,2})?)",
+    "hba1c": re.compile(r"(?:hba1c|hb\s*a1c|glycated\s+ha?emoglobin|glycosylated\s+ha?emoglobin)\D{0,20}?(\d{1,2}(?:\.\d{1,2})?)"),
+    "glucose": re.compile(r"((?:fasting|fbs|random|rbs|pp|post[- ]?prandial)?[^\n\d]{0,25}?glucose[^\n\d]{0,30}?)(\d{2,3}(?:\.\d)?)"),
+    "creatinine": re.compile(r"creatinine\D{0,20}?(\d(?:\.\d{1,2})?)"),
+    "hemoglobin": re.compile(r"(?<!glyco)(?<!glycated )(?<!glycosylated )(?:ha?emoglobin|\bhb\b)(?!\s*a1c)\D{0,15}?(\d{1,2}(?:\.\d{1,2})?)"),
+    "total_cholesterol": re.compile(r"(?:total\s+)?(?<!hdl )(?<!ldl )(?<!vldl )cholesterol(?:,?\s*total)?\D{0,15}?(\d{2,3})"),
+    "ldl": re.compile(r"\bldl\b[^\n\d]{0,25}?(\d{2,3})"),
+    "triglycerides": re.compile(r"triglycerides?\D{0,15}?(\d{2,4})"),
+    "potassium": re.compile(r"potassium\D{0,15}?(\d(?:\.\d{1,2})?)"),
+    "uric_acid": re.compile(r"uric\s+acid\D{0,15}?(\d{1,2}(?:\.\d{1,2})?)"),
 }
+_FASTING_RE = re.compile(r"fasting|fbs")
 
 
 def read_lab_values(lab_text: str) -> dict:
@@ -36,7 +37,7 @@ def read_lab_values(lab_text: str) -> dict:
     text = (lab_text or "").lower()
     found = {}
     for test, pattern in _LAB_PATTERNS.items():
-        matches = list(re.finditer(pattern, text))
+        matches = list(pattern.finditer(text))
         values = []
         for m in matches:
             try:
@@ -49,7 +50,7 @@ def read_lab_values(lab_text: str) -> dict:
             "latest": values[-1][0],
             "first": values[0][0],
             "count": len(values),
-            "fasting": bool(re.search(r"fasting|fbs", values[-1][1])),
+            "fasting": bool(_FASTING_RE.search(values[-1][1])),
         }
     return found
 
@@ -58,43 +59,43 @@ def read_lab_values(lab_text: str) -> dict:
 # 2. Working out which diet rules apply
 # ---------------------------------------------------------------------------
 _HISTORY = {
-    "diabetes": r"diabet|\bdm\b|blood sugar|high sugar|prediabet",
-    "hypertension": r"hypertens|high blood pressure|\bhtn\b|\bbp\b(?!\s*(?:is\s+)?(?:normal|ok|fine|controlled normal))",
-    "cholesterol": r"cholesterol|lipid|dyslipid|triglycer",
-    "kidney": r"kidney|renal|\bckd\b|nephro",
-    "anemia": r"ana?emi",
-    "thyroid": r"hypothyroid|thyroid",
-    "acidity": r"gastritis|acidity|ulcer|gerd|reflux|heartburn",
-    "liver": r"liver|hepat|cirrhosis",
-    "pregnancy": r"pregnan",
-    "gout": r"gout|uric acid",
+    "diabetes": re.compile(r"diabet|\bdm\b|blood sugar|high sugar|prediabet"),
+    "hypertension": re.compile(r"hypertens|high blood pressure|\bhtn\b|\bbp\b(?!\s*(?:is\s+)?(?:normal|ok|fine|controlled normal))"),
+    "cholesterol": re.compile(r"cholesterol|lipid|dyslipid|triglycer"),
+    "kidney": re.compile(r"kidney|renal|\bckd\b|nephro"),
+    "anemia": re.compile(r"ana?emi"),
+    "thyroid": re.compile(r"hypothyroid|thyroid"),
+    "acidity": re.compile(r"gastritis|acidity|ulcer|gerd|reflux|heartburn"),
+    "liver": re.compile(r"liver|hepat|cirrhosis"),
+    "pregnancy": re.compile(r"pregnan"),
+    "gout": re.compile(r"gout|uric acid"),
 }
 _MEDS = {
-    "diabetes_med": r"metformin|glycomet|glimepiride|gliclazide|insulin|sitagliptin|janumet|vildagliptin|dapagliflozin|empagliflozin",
-    "statin": r"atorvastatin|rosuvastatin|simvastatin|lipitor|rosuvas|atorva",
-    "bp_med": r"amlodipine|telmisartan|losartan|olmesartan|enalapril|ramipril|lisinopril|metoprolol|atenolol",
-    "k_raising_med": r"telmisartan|losartan|olmesartan|enalapril|ramipril|lisinopril|spironolactone",
-    "warfarin": r"warfarin|acenocoumarol|acitrom",
-    "thyroxine": r"levothyroxine|thyroxine|thyronorm|eltroxin|thyrox",
-    "metformin": r"metformin|glycomet|janumet",
+    "diabetes_med": re.compile(r"metformin|glycomet|glimepiride|gliclazide|insulin|sitagliptin|janumet|vildagliptin|dapagliflozin|empagliflozin"),
+    "statin": re.compile(r"atorvastatin|rosuvastatin|simvastatin|lipitor|rosuvas|atorva"),
+    "bp_med": re.compile(r"amlodipine|telmisartan|losartan|olmesartan|enalapril|ramipril|lisinopril|metoprolol|atenolol"),
+    "k_raising_med": re.compile(r"telmisartan|losartan|olmesartan|enalapril|ramipril|lisinopril|spironolactone"),
+    "warfarin": re.compile(r"warfarin|acenocoumarol|acitrom"),
+    "thyroxine": re.compile(r"levothyroxine|thyroxine|thyronorm|eltroxin|thyrox"),
+    "metformin": re.compile(r"metformin|glycomet|janumet"),
 }
 _SYMPTOMS = {
-    "fever": r"fever|temperature|chills",
-    "cold": r"cough|cold|runny nose|running nose|sore throat|throat",
-    "gi_upset": r"diarrh|loose motion|vomit|nausea|stomach upset|food poisoning",
-    "acidity": r"acidity|heartburn|burning in (?:the )?(?:chest|stomach)|gastritis|indigestion",
+    "fever": re.compile(r"fever|temperature|chills"),
+    "cold": re.compile(r"cough|cold|runny nose|running nose|sore throat|throat"),
+    "gi_upset": re.compile(r"diarrh|loose motion|vomit|nausea|stomach upset|food poisoning"),
+    "acidity": re.compile(r"acidity|heartburn|burning in (?:the )?(?:chest|stomach)|gastritis|indigestion"),
 }
 
 
 _NEGATION = re.compile(r"\b(?:no|not|never|denies|without|negative for|nil)\b[^.;,\n]{0,20}$")
 
 
-def _mentions(pattern: str, text: str) -> bool:
-    """True if `pattern` appears in `text` and isn't negated just before ("no diabetes", "not diabetic")."""
-    for m in re.finditer(pattern, text):
+def _mentions(pattern: re.Pattern, text: str) -> str | None:
+    """First matched substring in `text` that isn't negated just before ("no diabetes", "not diabetic")."""
+    for m in pattern.finditer(text):
         if not _NEGATION.search(text[max(0, m.start() - 30):m.start()]):
-            return True
-    return False
+            return m.group(0)
+    return None
 
 
 def _detect(symptoms: str, history: str, meds: str, labs: dict, sex: str | None) -> tuple[set, list]:
@@ -107,10 +108,11 @@ def _detect(symptoms: str, history: str, meds: str, labs: dict, sex: str | None)
             flags.add(key)
             reasons.append(f"history mentions {key.replace('_', ' ')}")
     for key, pat in _MEDS.items():
-        if _mentions(pat, m):
+        matched = _mentions(pat, m)
+        if matched:
             flags.add(key)
             if key in ("diabetes_med", "statin", "bp_med", "warfarin", "thyroxine"):
-                reasons.append(f"takes {re.search(pat, m).group(0)}")
+                reasons.append(f"takes {matched}")
     if "diabetes_med" in flags:
         flags.add("diabetes")
     if "statin" in flags:

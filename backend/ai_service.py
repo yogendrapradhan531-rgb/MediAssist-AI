@@ -1,23 +1,23 @@
 """
 ai_service.py
 -------------
-Generates the AI's DRAFT suggestions for a patient (Phase 2). Two modes:
-  1. GEMINI_API_KEY set  -> calls Google's Gemini API for a real draft.
-  2. No key set          -> falls back to a clearly-labeled MOCK generator
-                             so the whole pipeline still runs end-to-end
-                             for development/demo purposes.
+Generates the AI's DRAFT suggestions for a patient (Phase 2) by calling Google's Gemini API.
 
-The mock generator is NOT medical advice -- it's a keyword-based stand-in
-so you can test/demo the architecture without needing an API key yet.
+There is deliberately NO fallback content. If Gemini is not configured, fails, or returns an
+incomplete answer, generate_draft() raises AIUnavailableError and the doctor sees the reason.
+A canned or keyword-based draft that looks like AI output is worse than no draft in a clinical
+setting, because a busy reviewer may trust it.
 """
 
-import os
+import hashlib
 import json
+import os
 import re
+import threading
 import time
 import requests
 
-from diet_planner import build_diet_plan, format_diet_plan
+from diet_planner import format_diet_plan
 
 # Google retires and restricts Gemini model IDs over time (gemini-1.5-flash is gone, and
 # gemini-2.5-flash returns 404 for new API keys). So:
@@ -27,18 +27,63 @@ from diet_planner import build_diet_plan, format_diet_plan
 DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
-_discovered_model: str | None = None
 _SKIP_VARIANTS = ("lite", "tts", "image", "live", "audio", "preview", "exp", "thinking", "embedding", "latest")
+_MARKDOWN_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$")
+_NUMBER_RE = re.compile(r"\d+")
+
+_ORIG_REQUESTS_GET = requests.get
+_ORIG_REQUESTS_POST = requests.post
+_http_local = threading.local()
+
+_state_lock = threading.Lock()
+_discovered_models: dict[tuple[str, str], str] = {}
+_models_cache: dict[str, tuple[float, list[str]]] = {}
+_health_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+_MODEL_LIST_TTL_SECONDS = 300.0
+_HEALTH_TTL_SECONDS = 60.0
+
+
+def _session() -> requests.Session:
+    s = getattr(_http_local, "session", None)
+    if s is None:
+        s = requests.Session()
+        _http_local.session = s
+    return s
+
+
+def _http_get(url: str, **kwargs):
+    # Preserve compatibility when tests monkeypatch ai_service.requests.get.
+    if requests.get is not _ORIG_REQUESTS_GET:
+        return requests.get(url, **kwargs)
+    return _session().get(url, **kwargs)
+
+
+def _http_post(url: str, **kwargs):
+    # Preserve compatibility when tests monkeypatch ai_service.requests.post.
+    if requests.post is not _ORIG_REQUESTS_POST:
+        return requests.post(url, **kwargs)
+    return _session().post(url, **kwargs)
+
+
+def _key_tag(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode()).hexdigest()[:16]
 
 
 def _version_key(model_id: str) -> tuple:
-    return tuple(int(n) for n in re.findall(r"\d+", model_id))
+    return tuple(int(n) for n in _NUMBER_RE.findall(model_id))
 
 
 def _list_flash_models(api_key: str) -> list[str]:
     """Flash models this key can call with generateContent: newest general-purpose first, then Lite."""
+    ktag = _key_tag(api_key)
+    now = time.monotonic()
+    if requests.get is _ORIG_REQUESTS_GET:
+        with _state_lock:
+            cached = _models_cache.get(ktag)
+            if cached and now - cached[0] < _MODEL_LIST_TTL_SECONDS:
+                return list(cached[1])
     try:
-        resp = requests.get(
+        resp = _http_get(
             GEMINI_BASE_URL, headers={"x-goog-api-key": api_key}, params={"pageSize": 1000}, timeout=15
         )
     except requests.RequestException:
@@ -56,7 +101,11 @@ def _list_flash_models(api_key: str) -> list[str]:
         key=_version_key,
         reverse=True,
     )
-    return plain + lite
+    ordered = plain + lite
+    if requests.get is _ORIG_REQUESTS_GET:
+        with _state_lock:
+            _models_cache[ktag] = (now, ordered)
+    return ordered
 
 
 def _discover_flash_model(api_key: str) -> str | None:
@@ -95,65 +144,8 @@ _TRANSIENT = {500, 502, 503, 504}
 _MAX_ALTERNATE_MODELS = 3
 
 
-def _mock_draft(symptoms: str, medical_history: str, current_medications: str, lab_text: str = "",
-                age: int | None = None, sex: str | None = None) -> dict:
-    s = (symptoms or "").lower()
-    lab = (lab_text or "").lower()
-
-    diagnosis_bits, meds, diet = [], [], []
-
-    if any(w in s for w in ["fever", "temperature"]):
-        diagnosis_bits.append("possible viral or bacterial infection given reported fever")
-        meds.append("Paracetamol")
-        diet.append("Increase fluid intake with light, easily digestible meals")
-    if any(w in s for w in ["cough", "cold", "running nose", "runny nose", "throat"]):
-        diagnosis_bits.append("upper respiratory tract symptoms")
-        meds.append("Cetirizine")
-        diet.append("Warm fluids (soup, herbal tea) and avoid cold beverages")
-    if any(w in s for w in ["headache", "migraine"]):
-        diagnosis_bits.append("tension-type or migraine-pattern headache")
-        meds.append("Ibuprofen")
-        diet.append("Stay hydrated and keep a regular sleep schedule")
-    if any(w in s for w in ["pain", "ache", "sore"]):
-        diagnosis_bits.append("localized pain requiring further evaluation")
-        meds.append("Paracetamol")
-
-    lab_note = ""
-    if lab.strip():
-        if "glucose" in lab or "sugar" in lab:
-            diagnosis_bits.append("lab report mentions glucose/sugar levels -- consider metabolic evaluation")
-            diet.append("Reduce refined sugar intake pending doctor review of glucose levels")
-        if re.search(r"\bhb\b|hemoglobin|haemoglobin", lab):
-            diagnosis_bits.append("lab report references hemoglobin -- consider anemia screening")
-        count = lab.count(" lab report, ")
-        lab_note = f" {count or 1} lab report(s) were included in this draft's context."
-        if "previous lab report" in lab and "current lab report" in lab:
-            lab_note += " Previous and current reports are both available -- compare values for trends."
-
-    if not diagnosis_bits:
-        diagnosis_bits.append("symptoms require further in-person clinical evaluation")
-    if not meds:
-        meds.append("No specific medication suggested from symptoms alone")
-    if not diet:
-        diet.append("General balanced diet with adequate hydration and rest")
-
-    notes = (
-        "DRAFT (mock generator, not a real clinical judgment): Patient presents with "
-        f"reported symptoms suggesting {', '.join(diagnosis_bits)}."
-        f"{lab_note} "
-        "Recommend doctor confirm with in-person examination before finalizing."
-    )
-
-    return {
-        "diagnosis_notes": notes,
-        "medication_suggestions": list(dict.fromkeys(meds)),  # de-duplicate, keep order
-        "diet_suggestions": list(dict.fromkeys(diet)),
-        # Detailed dietitian-style plan from history, medicines, symptoms and lab values
-        "diet_text": format_diet_plan(
-            build_diet_plan(symptoms, medical_history, current_medications, lab_text, age, sex)
-        ),
-        "source": "mock",
-    }
+class AIUnavailableError(RuntimeError):
+    """The AI draft could not be generated. The message is safe to show to the doctor."""
 
 
 def _as_str_list(value) -> list[str]:
@@ -162,6 +154,45 @@ def _as_str_list(value) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(v).strip() for v in value if str(v).strip()]
+
+
+def _active_model(api_key: str) -> tuple[str, tuple[str, str]]:
+    configured = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+    cache_key = (_key_tag(api_key), configured)
+    with _state_lock:
+        model = _discovered_models.get(cache_key) or configured
+    return model, cache_key
+
+
+def _post_with_fallback(api_key: str, body: dict, *, timeout: int, max_retries: int = 2) -> tuple[requests.Response, str]:
+    model, cache_key = _active_model(api_key)
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+    def call(model_id: str):
+        return _http_post(f"{GEMINI_BASE_URL}/{model_id}:generateContent", headers=headers, json=body, timeout=timeout)
+
+    def call_with_retry(model_id: str, retries: int):
+        resp = call(model_id)
+        for attempt in range(retries):
+            if resp.status_code not in _TRANSIENT:
+                break
+            time.sleep(2 * (attempt + 1))  # 2s, then 4s
+            resp = call(model_id)
+        return resp
+
+    resp = call_with_retry(model, max_retries)
+    if resp.status_code == 404 or resp.status_code in _TRANSIENT:
+        missing = resp.status_code == 404
+        alternates = [m for m in _list_flash_models(api_key) if m != model][:_MAX_ALTERNATE_MODELS]
+        for alt in alternates:
+            alt_resp = call_with_retry(alt, min(1, max_retries))
+            if alt_resp.status_code == 200:
+                resp, model = alt_resp, alt
+                if missing:
+                    with _state_lock:
+                        _discovered_models[cache_key] = alt
+                break
+    return resp, model
 
 
 def _gemini_draft(api_key: str, symptoms: str, medical_history: str, current_medications: str, lab_text: str = "",
@@ -203,60 +234,29 @@ Patient symptoms: {symptoms}
 Medical history: {medical_history or "None reported"}
 Current medications: {current_medications or "None reported"}{lab_section}
 """
-    global _discovered_model
-    model = _discovered_model or os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
-
-    def call(model_id: str):
-        return requests.post(
-            f"{GEMINI_BASE_URL}/{model_id}:generateContent",
-            # Key goes in a header, not the URL, so it can't leak into error messages or logs.
-            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-            json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json"},
-            },
-            timeout=60,
-        )
-
-    def call_with_retry(model_id: str, retries: int = 2):
-        resp = call(model_id)
-        for attempt in range(retries):
-            if resp.status_code not in _TRANSIENT:
-                break
-            time.sleep(2 * (attempt + 1))  # 2s, then 4s
-            resp = call(model_id)
-        return resp
-
-    resp = call_with_retry(model)
-    if resp.status_code == 404 or resp.status_code in _TRANSIENT:
-        # 404: model not available to this key. 5xx: model overloaded. Either way, try other
-        # Flash models this key can use.
-        missing = resp.status_code == 404
-        alternates = [m for m in _list_flash_models(api_key) if m != model][:_MAX_ALTERNATE_MODELS]
-        for alt in alternates:
-            alt_resp = call_with_retry(alt, retries=1)
-            if alt_resp.status_code == 200:
-                resp, model = alt_resp, alt
-                if missing:
-                    _discovered_model = alt  # remember permanently-working model (not for busy errors)
-                break
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    resp, model = _post_with_fallback(
+        api_key, body, timeout=int(os.getenv("GEMINI_TIMEOUT", "150")), max_retries=2
+    )
     if resp.status_code != 200:
         raise RuntimeError(_explain_status(resp.status_code, model, _google_message(resp, api_key)))
     data = resp.json()
     text = data["candidates"][0]["content"]["parts"][0]["text"]
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    text = _MARKDOWN_FENCE_RE.sub("", text.strip())
     parsed = json.loads(text)
     if not isinstance(parsed, dict):
-        raise ValueError("Gemini response was not a JSON object")
+        raise RuntimeError("Gemini response was not a JSON object")
     plan = parsed.get("diet_plan")
     diet_text = format_diet_plan(plan) if isinstance(plan, dict) else ""
-    if not diet_text:
-        # Gemini skipped the plan: fall back to the rule-based dietitian plan
-        diet_text = format_diet_plan(
-            build_diet_plan(symptoms, medical_history, current_medications, lab_text, age, sex)
-        )
+    diagnosis_notes = str(parsed.get("diagnosis_notes", "")).strip()
+    if not diet_text or not diagnosis_notes:
+        # Never patch gaps with canned content: report that Gemini's answer was incomplete.
+        raise RuntimeError("Gemini's answer was incomplete (missing diagnosis notes or diet plan)")
     return {
-        "diagnosis_notes": str(parsed.get("diagnosis_notes", "")).strip(),
+        "diagnosis_notes": diagnosis_notes,
         "medication_suggestions": _as_str_list(parsed.get("medication_suggestions")),
         "diet_suggestions": _as_str_list(parsed.get("diet_suggestions")),
         "diet_text": diet_text,
@@ -272,34 +272,54 @@ def _api_key() -> str:
 def describe_gemini_setup() -> str:
     key = _api_key()
     if not key:
-        return "Gemini: GEMINI_API_KEY not set -- AI drafts will use the offline mock generator."
+        return "Gemini: GEMINI_API_KEY not set -- draft generation is DISABLED until it is set."
     return f"Gemini: API key found (ending ...{key[-4:]}); drafts will use Gemini."
 
 
-def check_gemini() -> dict:
-    """One tiny real call, so the doctor dashboard can show whether Gemini works."""
+def _reason(e: Exception) -> str:
+    # Only the error type/summary is recorded -- never the request URL or key.
+    return str(e) if isinstance(e, RuntimeError) else type(e).__name__
+
+
+def check_gemini(*, force: bool = False) -> dict:
+    """One tiny real call, so the doctor dashboard can show whether Gemini works (cached briefly)."""
     key = _api_key()
     if not key:
         return {"configured": False, "ok": False, "detail": "GEMINI_API_KEY is not set on the server."}
+    configured = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+    cache_key = (_key_tag(key), configured)
+    now = time.monotonic()
+    if not force and requests.post is _ORIG_REQUESTS_POST:
+        with _state_lock:
+            cached = _health_cache.get(cache_key)
+            if cached and now - cached[0] < _HEALTH_TTL_SECONDS:
+                return dict(cached[1])
     try:
-        _gemini_draft(key, "test call: mild headache", "", "")
-        model = _discovered_model or os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
-        return {"configured": True, "ok": True, "model": model, "detail": f"Gemini is answering (model: {model})."}
+        probe_body = {
+            "contents": [{"parts": [{"text": "Reply with OK"}]}],
+            "generationConfig": {"maxOutputTokens": 8},
+        }
+        resp, model = _post_with_fallback(key, probe_body, timeout=15, max_retries=0)
+        if resp.status_code != 200:
+            raise RuntimeError(_explain_status(resp.status_code, model, _google_message(resp, key)))
+        parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        if not parts:
+            raise RuntimeError("Gemini returned an empty probe response")
+        result = {"configured": True, "ok": True, "model": model, "detail": f"Gemini is answering (model: {model})."}
+        if requests.post is _ORIG_REQUESTS_POST:
+            with _state_lock:
+                _health_cache[cache_key] = (now, result)
+        return result
     except Exception as e:
-        reason = str(e) if isinstance(e, RuntimeError) else type(e).__name__
-        return {"configured": True, "ok": False, "detail": reason}
+        return {"configured": True, "ok": False, "detail": _reason(e)}
 
 
 def generate_draft(symptoms: str, medical_history: str, current_medications: str, lab_text: str = "",
                    age: int | None = None, sex: str | None = None) -> dict:
     api_key = _api_key()
-    if api_key:
-        try:
-            return _gemini_draft(api_key, symptoms, medical_history, current_medications, lab_text, age, sex)
-        except Exception as e:
-            # Only the error type/summary is recorded -- never the request URL or key.
-            reason = str(e) if isinstance(e, RuntimeError) else type(e).__name__
-            fallback = _mock_draft(symptoms, medical_history, current_medications, lab_text, age, sex)
-            fallback["diagnosis_notes"] = f"[Gemini call failed ({reason}); mock draft used] " + fallback["diagnosis_notes"]
-            return fallback
-    return _mock_draft(symptoms, medical_history, current_medications, lab_text, age, sex)
+    if not api_key:
+        raise AIUnavailableError("The AI draft could not be generated: GEMINI_API_KEY is not set on the server.")
+    try:
+        return _gemini_draft(api_key, symptoms, medical_history, current_medications, lab_text, age, sex)
+    except Exception as e:
+        raise AIUnavailableError(f"The AI draft could not be generated: {_reason(e)}. Please try again.") from e

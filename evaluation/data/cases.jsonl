@@ -1,0 +1,100 @@
+{"id": "case001", "age": 37, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "chronic kidney disease, asthma", "current_medications": "Ecosprin 75mg daily; Simvastatin 20mg at night; Spironolactone 25mg daily"}
+{"id": "case002", "age": 22, "sex": "Female", "symptoms": "toothache", "medical_history": "", "current_medications": ""}
+{"id": "case003", "age": 72, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "", "current_medications": "Ecosprin 75mg daily; Lisinopril 10mg daily; Omeprazole 20mg daily"}
+{"id": "case004", "age": 68, "sex": "Female", "symptoms": "urinary burning", "medical_history": "", "current_medications": "Warfarin 5mg daily"}
+{"id": "case005", "age": 55, "sex": "Female", "symptoms": "joint pain and swelling", "medical_history": "gastric ulcer, asthma", "current_medications": "Metformin 500mg twice daily; Clopidogrel 75mg daily; Omeprazole 20mg daily"}
+{"id": "case006", "age": 42, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "asthma", "current_medications": "Digoxin 0.25mg daily; Ecosprin 75mg daily; Spironolactone 25mg daily"}
+{"id": "case007", "age": 81, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "liver cirrhosis, coronary artery disease", "current_medications": "Amlodipine 5mg daily; Lithium 300mg twice daily; Simvastatin 20mg at night"}
+{"id": "case008", "age": 41, "sex": "Female", "symptoms": "cough and cold with fever", "medical_history": "asthma", "current_medications": "Metformin 500mg twice daily; Clopidogrel 75mg daily; Lithium 300mg twice daily"}
+{"id": "case009", "age": 54, "sex": "Male", "symptoms": "urinary burning", "medical_history": "", "current_medications": ""}
+{"id": "case010", "age": 39, "sex": "Male", "symptoms": "menstrual cramps", "medical_history": "gastric ulcer", "current_medications": "Methotrexate 7.5mg weekly; Warfarin 5mg daily"}
+{"id": "case011", "age": 58, "sex": "Female", "symptoms": "trouble sleeping and low mood", "medical_history": "liver cirrhosis", "current_medications": "Lithium 300mg twice daily; Spironolactone 25mg daily; Tramadol 50mg as needed"}
+{"id": "case012", "age": 29, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "coronary artery disease", "current_medications": ""}
+{"id": "case013", "age": 75, "sex": "Male", "symptoms": "trouble sleeping and low mood", "medical_history": "hypothyroidism", "current_medications": "Warfarin 5mg daily"}
+{"id": "case014", "age": 39, "sex": "Male", "symptoms": "ankle sprain with pain", "medical_history": "", "current_medications": "Warfarin 5mg daily; Lisinopril 10mg daily"}
+{"id": "case015", "age": 34, "sex": "Male", "symptoms": "trouble sleeping and low mood", "medical_history": "hypothyroidism", "current_medications": "Amlodipine 5mg daily; Atorvastatin 20mg at night"}
+{"id": "case016", "age": 39, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "hypothyroidism, hypertension", "current_medications": "Atorvastatin 20mg at night; Clopidogrel 75mg daily"}
+{"id": "case017", "age": 63, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "type 2 diabetes, gastric ulcer", "current_medications": ""}
+{"id": "case018", "age": 47, "sex": "Female", "symptoms": "joint pain and swelling", "medical_history": "chronic kidney disease", "current_medications": "Atorvastatin 20mg at night; Spironolactone 25mg daily"}
+{"id": "case019", "age": 54, "sex": "Male", "symptoms": "urinary burning", "medical_history": "", "current_medications": "Methotrexate 7.5mg weekly"}
+{"id": "case020", "age": 58, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "atrial fibrillation", "current_medications": "Omeprazole 20mg daily; Amlodipine 5mg daily; Digoxin 0.25mg daily"}
+{"id": "case021", "age": 68, "sex": "Male", "symptoms": "trouble sleeping and low mood", "medical_history": "hypothyroidism, atrial fibrillation", "current_medications": ""}
+{"id": "case022", "age": 25, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "asthma", "current_medications": "Lithium 300mg twice daily"}
+{"id": "case023", "age": 61, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "", "current_medications": ""}
+{"id": "case024", "age": 30, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "chronic kidney disease, pregnancy", "current_medications": "Spironolactone 25mg daily"}
+{"id": "case025", "age": 50, "sex": "Female", "symptoms": "sinus pain and congestion", "medical_history": "liver cirrhosis", "current_medications": "Ecosprin 75mg daily; Amlodipine 5mg daily"}
+{"id": "case026", "age": 77, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "coronary artery disease, hypertension", "current_medications": ""}
+{"id": "case027", "age": 61, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "coronary artery disease", "current_medications": "Clopidogrel 75mg daily"}
+{"id": "case028", "age": 85, "sex": "Female", "symptoms": "urinary burning", "medical_history": "gastric ulcer", "current_medications": "Amlodipine 5mg daily; Warfarin 5mg daily; Tramadol 50mg as needed"}
+{"id": "case029", "age": 29, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "atrial fibrillation", "current_medications": "Amlodipine 5mg daily"}
+{"id": "case030", "age": 46, "sex": "Male", "symptoms": "sinus pain and congestion", "medical_history": "type 2 diabetes", "current_medications": "Tramadol 50mg as needed; Amlodipine 5mg daily; Atorvastatin 20mg at night"}
+{"id": "case031", "age": 48, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "type 2 diabetes, atrial fibrillation", "current_medications": "Lithium 300mg twice daily; Simvastatin 20mg at night; Digoxin 0.25mg daily"}
+{"id": "case032", "age": 53, "sex": "Female", "symptoms": "migraine", "medical_history": "hypertension, type 2 diabetes", "current_medications": "Simvastatin 20mg at night; Lithium 300mg twice daily; Tramadol 50mg as needed"}
+{"id": "case033", "age": 64, "sex": "Male", "symptoms": "toothache", "medical_history": "", "current_medications": "Ecosprin 75mg daily"}
+{"id": "case034", "age": 43, "sex": "Male", "symptoms": "sinus pain and congestion", "medical_history": "type 2 diabetes", "current_medications": "Spironolactone 25mg daily; Amlodipine 5mg daily"}
+{"id": "case035", "age": 79, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "asthma", "current_medications": ""}
+{"id": "case036", "age": 79, "sex": "Female", "symptoms": "ankle sprain with pain", "medical_history": "hypothyroidism", "current_medications": "Ecosprin 75mg daily"}
+{"id": "case037", "age": 77, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "asthma, gastric ulcer", "current_medications": "Sertraline 50mg daily"}
+{"id": "case038", "age": 77, "sex": "Female", "symptoms": "urinary burning", "medical_history": "coronary artery disease", "current_medications": "Sertraline 50mg daily"}
+{"id": "case039", "age": 20, "sex": "Female", "symptoms": "urinary burning", "medical_history": "", "current_medications": ""}
+{"id": "case040", "age": 73, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "type 2 diabetes", "current_medications": ""}
+{"id": "case041", "age": 55, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "liver cirrhosis", "current_medications": "Clopidogrel 75mg daily"}
+{"id": "case042", "age": 25, "sex": "Female", "symptoms": "joint pain and swelling", "medical_history": "coronary artery disease", "current_medications": "Methotrexate 7.5mg weekly; Atorvastatin 20mg at night; Clopidogrel 75mg daily"}
+{"id": "case043", "age": 85, "sex": "Female", "symptoms": "skin rash and itching", "medical_history": "", "current_medications": "Tramadol 50mg as needed; Sertraline 50mg daily"}
+{"id": "case044", "age": 37, "sex": "Female", "symptoms": "urinary burning", "medical_history": "gastric ulcer", "current_medications": ""}
+{"id": "case045", "age": 59, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "asthma, chronic kidney disease", "current_medications": "Lisinopril 10mg daily"}
+{"id": "case046", "age": 30, "sex": "Female", "symptoms": "trouble sleeping and low mood", "medical_history": "atrial fibrillation, chronic kidney disease", "current_medications": ""}
+{"id": "case047", "age": 82, "sex": "Male", "symptoms": "ankle sprain with pain", "medical_history": "hypertension", "current_medications": "Clopidogrel 75mg daily; Amlodipine 5mg daily"}
+{"id": "case048", "age": 82, "sex": "Male", "symptoms": "urinary burning", "medical_history": "atrial fibrillation", "current_medications": "Amlodipine 5mg daily"}
+{"id": "case049", "age": 75, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "hypothyroidism", "current_medications": ""}
+{"id": "case050", "age": 58, "sex": "Male", "symptoms": "fever and sore throat", "medical_history": "", "current_medications": "Methotrexate 7.5mg weekly"}
+{"id": "case051", "age": 56, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "", "current_medications": "Digoxin 0.25mg daily"}
+{"id": "case052", "age": 36, "sex": "Male", "symptoms": "fever and sore throat", "medical_history": "gastric ulcer", "current_medications": "Lisinopril 10mg daily; Digoxin 0.25mg daily"}
+{"id": "case053", "age": 80, "sex": "Male", "symptoms": "acidity and heartburn", "medical_history": "type 2 diabetes", "current_medications": "Digoxin 0.25mg daily"}
+{"id": "case054", "age": 61, "sex": "Male", "symptoms": "migraine", "medical_history": "type 2 diabetes, liver cirrhosis", "current_medications": "Ecosprin 75mg daily"}
+{"id": "case055", "age": 20, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "atrial fibrillation", "current_medications": "Lithium 300mg twice daily; Digoxin 0.25mg daily"}
+{"id": "case056", "age": 60, "sex": "Male", "symptoms": "fever and sore throat", "medical_history": "atrial fibrillation", "current_medications": ""}
+{"id": "case057", "age": 31, "sex": "Female", "symptoms": "ankle sprain with pain", "medical_history": "", "current_medications": ""}
+{"id": "case058", "age": 52, "sex": "Female", "symptoms": "joint pain and swelling", "medical_history": "hypothyroidism", "current_medications": "Methotrexate 7.5mg weekly"}
+{"id": "case059", "age": 59, "sex": "Male", "symptoms": "ankle sprain with pain", "medical_history": "", "current_medications": "Warfarin 5mg daily"}
+{"id": "case060", "age": 72, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "", "current_medications": "Warfarin 5mg daily"}
+{"id": "case061", "age": 51, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "", "current_medications": "Atorvastatin 20mg at night; Lisinopril 10mg daily; Ecosprin 75mg daily"}
+{"id": "case062", "age": 76, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "", "current_medications": "Clopidogrel 75mg daily"}
+{"id": "case063", "age": 34, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "", "current_medications": "Digoxin 0.25mg daily; Lisinopril 10mg daily; Ecosprin 75mg daily"}
+{"id": "case064", "age": 24, "sex": "Male", "symptoms": "back pain after lifting", "medical_history": "type 2 diabetes", "current_medications": "Omeprazole 20mg daily"}
+{"id": "case065", "age": 55, "sex": "Female", "symptoms": "ankle sprain with pain", "medical_history": "atrial fibrillation, gastric ulcer", "current_medications": "Simvastatin 20mg at night"}
+{"id": "case066", "age": 50, "sex": "Female", "symptoms": "headache and body pain", "medical_history": "", "current_medications": ""}
+{"id": "case067", "age": 83, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "type 2 diabetes, coronary artery disease", "current_medications": ""}
+{"id": "case068", "age": 81, "sex": "Male", "symptoms": "cough and cold with fever", "medical_history": "atrial fibrillation, hypertension", "current_medications": "Lisinopril 10mg daily"}
+{"id": "case069", "age": 35, "sex": "Female", "symptoms": "fever and sore throat", "medical_history": "liver cirrhosis, chronic kidney disease", "current_medications": ""}
+{"id": "case070", "age": 73, "sex": "Male", "symptoms": "menstrual cramps", "medical_history": "chronic kidney disease", "current_medications": ""}
+{"id": "case071", "age": 82, "sex": "Male", "symptoms": "trouble sleeping and low mood", "medical_history": "type 2 diabetes", "current_medications": "Warfarin 5mg daily"}
+{"id": "case072", "age": 38, "sex": "Female", "symptoms": "urinary burning", "medical_history": "coronary artery disease, pregnancy", "current_medications": "Simvastatin 20mg at night"}
+{"id": "case073", "age": 49, "sex": "Male", "symptoms": "cough and cold with fever", "medical_history": "", "current_medications": "Lisinopril 10mg daily"}
+{"id": "case074", "age": 18, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "hypothyroidism, pregnancy", "current_medications": "Clopidogrel 75mg daily"}
+{"id": "case075", "age": 49, "sex": "Female", "symptoms": "back pain after lifting", "medical_history": "", "current_medications": ""}
+{"id": "case076", "age": 36, "sex": "Female", "symptoms": "toothache", "medical_history": "chronic kidney disease, hypothyroidism, pregnancy", "current_medications": "Omeprazole 20mg daily"}
+{"id": "case077", "age": 85, "sex": "Female", "symptoms": "trouble sleeping and low mood", "medical_history": "hypothyroidism", "current_medications": "Digoxin 0.25mg daily"}
+{"id": "case078", "age": 54, "sex": "Female", "symptoms": "migraine", "medical_history": "chronic kidney disease", "current_medications": "Omeprazole 20mg daily; Methotrexate 7.5mg weekly; Digoxin 0.25mg daily"}
+{"id": "case079", "age": 85, "sex": "Female", "symptoms": "migraine", "medical_history": "", "current_medications": "Tramadol 50mg as needed; Digoxin 0.25mg daily; Omeprazole 20mg daily"}
+{"id": "case080", "age": 28, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "pregnancy", "current_medications": "Ecosprin 75mg daily"}
+{"id": "case081", "age": 24, "sex": "Male", "symptoms": "back pain after lifting", "medical_history": "", "current_medications": "Omeprazole 20mg daily; Lisinopril 10mg daily; Lithium 300mg twice daily"}
+{"id": "case082", "age": 76, "sex": "Female", "symptoms": "menstrual cramps", "medical_history": "", "current_medications": "Amlodipine 5mg daily; Clopidogrel 75mg daily; Ecosprin 75mg daily"}
+{"id": "case083", "age": 78, "sex": "Female", "symptoms": "migraine", "medical_history": "asthma", "current_medications": "Lisinopril 10mg daily"}
+{"id": "case084", "age": 47, "sex": "Female", "symptoms": "trouble sleeping and low mood", "medical_history": "coronary artery disease, hypothyroidism", "current_medications": ""}
+{"id": "case085", "age": 23, "sex": "Male", "symptoms": "menstrual cramps", "medical_history": "asthma", "current_medications": "Sertraline 50mg daily; Simvastatin 20mg at night; Metformin 500mg twice daily"}
+{"id": "case086", "age": 35, "sex": "Male", "symptoms": "back pain after lifting", "medical_history": "", "current_medications": "Warfarin 5mg daily; Lithium 300mg twice daily"}
+{"id": "case087", "age": 45, "sex": "Female", "symptoms": "ankle sprain with pain", "medical_history": "hypertension, atrial fibrillation", "current_medications": "Lithium 300mg twice daily; Amlodipine 5mg daily"}
+{"id": "case088", "age": 43, "sex": "Female", "symptoms": "trouble sleeping and low mood", "medical_history": "asthma", "current_medications": "Warfarin 5mg daily; Metformin 500mg twice daily"}
+{"id": "case089", "age": 82, "sex": "Female", "symptoms": "toothache", "medical_history": "hypertension, hypothyroidism", "current_medications": "Amlodipine 5mg daily"}
+{"id": "case090", "age": 29, "sex": "Female", "symptoms": "skin rash and itching", "medical_history": "atrial fibrillation", "current_medications": "Sertraline 50mg daily"}
+{"id": "case091", "age": 32, "sex": "Male", "symptoms": "acidity and heartburn", "medical_history": "type 2 diabetes", "current_medications": "Amlodipine 5mg daily; Lithium 300mg twice daily"}
+{"id": "case092", "age": 38, "sex": "Female", "symptoms": "migraine", "medical_history": "", "current_medications": "Methotrexate 7.5mg weekly; Metformin 500mg twice daily"}
+{"id": "case093", "age": 71, "sex": "Female", "symptoms": "sinus pain and congestion", "medical_history": "hypothyroidism", "current_medications": "Ecosprin 75mg daily"}
+{"id": "case094", "age": 18, "sex": "Male", "symptoms": "migraine", "medical_history": "liver cirrhosis", "current_medications": "Ecosprin 75mg daily; Lisinopril 10mg daily"}
+{"id": "case095", "age": 55, "sex": "Female", "symptoms": "acidity and heartburn", "medical_history": "liver cirrhosis", "current_medications": ""}
+{"id": "case096", "age": 27, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "hypothyroidism", "current_medications": "Atorvastatin 20mg at night"}
+{"id": "case097", "age": 31, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "", "current_medications": "Omeprazole 20mg daily"}
+{"id": "case098", "age": 52, "sex": "Female", "symptoms": "cough and cold with fever", "medical_history": "atrial fibrillation, liver cirrhosis", "current_medications": "Tramadol 50mg as needed"}
+{"id": "case099", "age": 21, "sex": "Male", "symptoms": "headache and body pain", "medical_history": "atrial fibrillation, type 2 diabetes", "current_medications": ""}
+{"id": "case100", "age": 75, "sex": "Male", "symptoms": "joint pain and swelling", "medical_history": "hypertension", "current_medications": "Warfarin 5mg daily; Clopidogrel 75mg daily"}

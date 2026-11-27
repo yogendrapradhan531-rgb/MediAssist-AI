@@ -29,24 +29,22 @@ def build_lab_context(reports) -> str:
 
     usable.sort(key=lambda r: (_report_day(r), r.report_type == "current", r.id or 0))
 
-    blocks = []
-    for r in usable:
+    # Build from newest to oldest and stop once the character budget is full,
+    # avoiding unnecessary truncation/formatting of older omitted reports.
+    kept, total = [], 0
+    for r in reversed(usable):
         text = r.ocr_text.strip()
         if len(text) > MAX_CHARS_PER_REPORT:
             text = text[:MAX_CHARS_PER_REPORT] + "\n[...truncated]"
         when = f"dated {r.report_date.isoformat()}" if r.report_date else "date not given"
         kind = "CURRENT" if r.report_type == "current" else "PREVIOUS"
-        blocks.append(f"--- {kind} lab report, {when} (file: {r.original_filename}) ---\n{text}")
-
-    # If everything doesn't fit, keep the most recent reports.
-    kept, total = [], 0
-    for block in reversed(blocks):
+        block = f"--- {kind} lab report, {when} (file: {r.original_filename}) ---\n{text}"
         if kept and total + len(block) > MAX_TOTAL_CHARS:
             break
         kept.append(block)
         total += len(block)
     kept.reverse()
 
-    omitted = len(blocks) - len(kept)
+    omitted = len(usable) - len(kept)
     header = f"[{omitted} older report(s) omitted for length]\n" if omitted else ""
     return header + "\n\n".join(kept)

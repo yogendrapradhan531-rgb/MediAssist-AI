@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, UserPlus, ScrollText } from "lucide-react";
 import { api, session } from "../lib/api";
+import { useSpecialties } from "../lib/useSpecialties";
 
 const ACTION_LABELS = {
   "patient.created": "Patient submitted intake (consent given)",
@@ -16,6 +17,7 @@ const ACTION_LABELS = {
   "draft.rejected": "Draft rejected",
   "access_code.reset": "Access code reissued",
   "patient.deleted": "Patient data deleted",
+  "patient.transferred": "Case transferred to another specialty",
   "auth.login": "Logged in",
   "auth.login_failed": "Failed login",
   "doctor.profile_updated": "Profile updated",
@@ -30,6 +32,7 @@ export default function AdminPage() {
   const [log, setLog] = useState([]);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState(null);
+  const [togglingId, setTogglingId] = useState(null);
 
   const fail = useCallback(
     (err) => {
@@ -49,17 +52,24 @@ export default function AdminPage() {
       navigate("/doctor/login");
       return;
     }
-    loadDoctors();
-    loadLog("");
-  }, [navigate, loadDoctors, loadLog]);
+    let cancelled = false;
+    api.listDoctors().then((res) => { if (!cancelled) setDoctors(res); }).catch((err) => { if (!cancelled) fail(err); });
+    api.auditLog("").then((res) => { if (!cancelled) setLog(res); }).catch((err) => { if (!cancelled) fail(err); });
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, fail]);
 
   const toggle = async (d) => {
     setError(null);
+    setTogglingId(d.id);
     try {
       await api.setDoctorActive(d.id, !d.is_active);
       loadDoctors();
     } catch (err) {
       fail(err);
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -83,6 +93,7 @@ export default function AdminPage() {
                 <tr>
                   <th className="p-2">Name</th>
                   <th className="p-2">Email</th>
+                  <th className="p-2">Specialty</th>
                   <th className="p-2">Reg. No.</th>
                   <th className="p-2">Role</th>
                   <th className="p-2">Status</th>
@@ -94,12 +105,17 @@ export default function AdminPage() {
                   <tr key={d.id} className="border-t border-slate-200">
                     <td className="p-2">{d.name}</td>
                     <td className="p-2 break-all">{d.email}</td>
+                    <td className="p-2">{d.specialization || <span className="text-slate-400">General Medicine</span>}</td>
                     <td className="p-2">{d.registration_number || <span className="text-amber-700">missing</span>}</td>
                     <td className="p-2 capitalize">{d.role}</td>
                     <td className="p-2">{d.is_active ? "Active" : <span className="text-red-700">Deactivated</span>}</td>
                     <td className="p-2 text-right">
-                      <button onClick={() => toggle(d)} className="text-xs font-semibold text-blue-800 hover:underline">
-                        {d.is_active ? "Deactivate" : "Activate"}
+                      <button
+                        onClick={() => toggle(d)}
+                        disabled={togglingId === d.id}
+                        className="text-xs font-semibold text-blue-800 hover:underline disabled:opacity-50"
+                      >
+                        {togglingId === d.id ? "Saving…" : d.is_active ? "Deactivate" : "Activate"}
                       </button>
                     </td>
                   </tr>
@@ -175,14 +191,17 @@ export default function AdminPage() {
 }
 
 function NewDoctorForm({ onCreated, onError }) {
+  const specialties = useSpecialties();
   const empty = { name: "", email: "", password: "", specialization: "", registration_number: "", role: "doctor" };
   const [form, setForm] = useState(empty);
   const [message, setMessage] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
   const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const submit = async (e) => {
     e.preventDefault();
     setMessage(null);
+    setSubmitting(true);
     try {
       const d = await api.createDoctor(form);
       setMessage(`Created ${d.name}. Share the password with them securely.`);
@@ -190,6 +209,8 @@ function NewDoctorForm({ onCreated, onError }) {
       onCreated();
     } catch (err) {
       onError(err);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -211,13 +232,24 @@ function NewDoctorForm({ onCreated, onError }) {
         className="input"
       />
       <input value={form.registration_number} onChange={update("registration_number")} placeholder="Registration no." className="input" />
-      <input value={form.specialization} onChange={update("specialization")} placeholder="Specialization" className="input" />
+      <select value={form.specialization} onChange={update("specialization")} className="input">
+        <option value="">Specialty (blank = General Medicine)</option>
+        {specialties.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </select>
       <select value={form.role} onChange={update("role")} className="input">
         <option value="doctor">Doctor</option>
         <option value="admin">Admin</option>
       </select>
-      <button type="submit" className="sm:col-span-3 bg-blue-900 hover:bg-blue-950 text-white font-semibold py-2 rounded-lg">
-        Create account
+      <button
+        type="submit"
+        disabled={submitting}
+        className="sm:col-span-3 bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-semibold py-2 rounded-lg"
+      >
+        {submitting ? "Creating…" : "Create account"}
       </button>
       {message && <p className="sm:col-span-3 text-green-700">{message}</p>}
     </form>

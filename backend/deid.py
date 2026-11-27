@@ -36,24 +36,44 @@ _AADHAAR = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
 _PAN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
 
 
+_NAME_SPLIT = re.compile(r"[\s.,]+")
+_NON_DIGITS = re.compile(r"\D")
+
+
 def _name_parts(full_name: str) -> list[str]:
-    parts = [p for p in re.split(r"[\s.,]+", full_name or "") if len(p) >= 3]
-    # Longest first so "Asha Rao" is removed before "Rao"
-    return sorted(set(parts + ([full_name.strip()] if full_name and full_name.strip() else [])), key=len, reverse=True)
+    parts = [p for p in _NAME_SPLIT.split(full_name or "") if len(p) >= 3]
+    stripped = (full_name or "").strip()
+    if stripped:
+        parts.append(stripped)
+    # Longest first so "Asha Rao" is matched before "Asha" or "Rao"
+    return sorted(set(parts), key=len, reverse=True)
+
+
+def build_deidentifier(full_name: str = "", contact_number: str = ""):
+    """Pre-compile patient-specific redaction regexes once per draft request (no global PII retention)."""
+    digits = _NON_DIGITS.sub("", contact_number or "")
+    phone_re = re.compile(r"[\s-]?".join(re.escape(d) for d in digits)) if len(digits) >= 5 else None
+    parts = _name_parts(full_name)
+    name_re = re.compile(rf"(?i)(?<![a-z])(?:{'|'.join(re.escape(p) for p in parts)})(?![a-z])") if parts else None
+
+    def _clean(text: str) -> str:
+        if not text:
+            return text or ""
+        out = _LABEL_LINE.sub(lambda m: m.group("label") + REDACTED if m.group("value").strip() else m.group(0), text)
+        out = _EMAIL.sub(REDACTED, out)
+        out = _AADHAAR.sub(REDACTED, out)
+        out = _PHONE.sub(REDACTED, out)
+        out = _PAN.sub(REDACTED, out)
+        if phone_re is not None:
+            out = phone_re.sub(REDACTED, out)
+        if name_re is not None:
+            out = name_re.sub(REDACTED, out)
+        return out
+
+    return _clean
 
 
 def deidentify(text: str, full_name: str = "", contact_number: str = "") -> str:
     if not text:
         return text or ""
-    out = _LABEL_LINE.sub(lambda m: m.group("label") + REDACTED if m.group("value").strip() else m.group(0), text)
-    out = _EMAIL.sub(REDACTED, out)
-    out = _AADHAAR.sub(REDACTED, out)
-    out = _PHONE.sub(REDACTED, out)
-    out = _PAN.sub(REDACTED, out)
-    digits = re.sub(r"\D", "", contact_number or "")
-    if len(digits) >= 5:
-        out = re.sub(r"[\s-]?".join(re.escape(d) for d in digits), REDACTED, out)
-    for part in _name_parts(full_name):
-        # letter boundaries (not \b) so names inside file names like "asha_rao_cbc.pdf" are caught too
-        out = re.sub(rf"(?i)(?<![a-z]){re.escape(part)}(?![a-z])", REDACTED, out)
-    return out
+    return build_deidentifier(full_name, contact_number)(text)

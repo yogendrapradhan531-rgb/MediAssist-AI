@@ -1,5 +1,6 @@
 """
-End-to-end API tests for the fixes (uses a throwaway SQLite DB and the mock AI).
+End-to-end API tests (throwaway SQLite DB; Gemini is replaced by a fake HTTP response, so no
+API key or network is needed). Lab-report OCR tests skip if Tesseract isn't installed.
 
     pip install -r requirements-dev.txt
     pytest -q
@@ -36,6 +37,7 @@ PATIENT = {
     "symptoms": "headache and body pain",
     "medical_history": "chronic kidney disease",
     "current_medications": "Ecosprin 75mg daily",
+    "specialty": "General Medicine",  # explicit, so these tests don't depend on keyword routing
     "consent": True,
 }
 
@@ -57,11 +59,48 @@ def _reset_rate_limit():
     _FAILED_ATTEMPTS.clear()
 
 
+class _FakeGeminiResponse:
+    """Stands in for Google's HTTP answer. Built from the prompt so tests can check what reached the AI."""
+
+    status_code = 200
+
+    def __init__(self, prompt: str):
+        self._prompt = prompt
+
+    def json(self):
+        import json as _json
+
+        p = self._prompt
+        plan = {
+            "based_on": ["fake plan for tests"],
+            "avoid": [{"food": "jalebi" if "diabetes" in p else "fried snacks", "reason": "sugar / fat load"}],
+            "prefer": [{"food": "dal, roti, sabzi", "reason": "balanced"}],
+            "sample_day": [{"meal": "Breakfast", "food": "oats"}],
+            "medicine_notes": ["Metformin: take with meals"] if "Metformin" in p else [],
+        }
+        body = {
+            "diagnosis_notes": f"Fake AI note. {p.count('lab report, ')} lab report(s) in context.",
+            "medication_suggestions": ["Ibuprofen 400 mg", "Paracetamol 500 mg"],
+            "diet_plan": plan,
+        }
+        return {"candidates": [{"content": {"parts": [{"text": _json.dumps(body)}]}}]}
+
+
+@pytest.fixture(autouse=True)
+def _fake_gemini(monkeypatch):
+    import ai_service
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        ai_service.requests, "post", lambda url, **kw: _FakeGeminiResponse(kw["json"]["contents"][0]["parts"][0]["text"])
+    )
+
+
 def _new_patient():
     r = client.post("/patients", json=PATIENT)
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"id", "full_name", "status", "access_code"}
+    assert set(body) == {"id", "full_name", "status", "access_code", "specialty", "routing_reason"}
     return body
 
 
@@ -350,3 +389,239 @@ def test_admin_can_erase_patient(doctor_headers, admin_headers):
     assert client.get(f"/doctor/patients/{p['id']}", headers=doctor_headers).status_code == 404
     log = client.get(f"/admin/audit-log?patient_id={p['id']}", headers=admin_headers).json()
     assert "patient.deleted" in {e["action"] for e in log}
+
+
+# ---- No fallback: if the AI can't answer, the doctor is told, and no draft is created ----
+def test_no_api_key_means_no_draft_and_no_substitute(doctor_headers, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    p = _new_patient()
+    r = client.post(f"/patients/{p['id']}/generate-draft", headers=doctor_headers)
+    assert r.status_code == 503 and "GEMINI_API_KEY" in r.json()["detail"]
+    assert client.get(f"/patients/{p['id']}/draft", headers=doctor_headers).status_code == 404
+
+
+def test_gemini_failure_returns_error_not_a_template(doctor_headers, monkeypatch):
+    import ai_service
+
+    class Down:
+        status_code = 429
+
+        def json(self):
+            return {"error": {"message": "quota"}}
+
+    monkeypatch.setattr(ai_service.requests, "post", lambda url, **kw: Down())
+    monkeypatch.setattr(ai_service, "_list_flash_models", lambda key: [])
+    p = _new_patient()
+    r = client.post(f"/patients/{p['id']}/generate-draft", headers=doctor_headers)
+    assert r.status_code == 503 and "429" in r.json()["detail"]
+    assert client.get(f"/patients/{p['id']}/draft", headers=doctor_headers).status_code == 404
+    assert "mock" not in r.text.lower()
+
+
+def test_incomplete_gemini_answer_is_an_error(doctor_headers, monkeypatch):
+    import json as _json
+    import ai_service
+
+    class NoPlan:
+        status_code = 200
+
+        def json(self):
+            body = {"diagnosis_notes": "n", "medication_suggestions": ["Paracetamol"]}  # diet_plan missing
+            return {"candidates": [{"content": {"parts": [{"text": _json.dumps(body)}]}}]}
+
+    monkeypatch.setattr(ai_service.requests, "post", lambda url, **kw: NoPlan())
+    p = _new_patient()
+    r = client.post(f"/patients/{p['id']}/generate-draft", headers=doctor_headers)
+    assert r.status_code == 503 and "incomplete" in r.json()["detail"]
+
+
+# ---- Specialty routing: each doctor sees only their own department's cases ----
+def test_triage_rules():
+    import triage
+
+    assert triage.route("stomach pain and vomiting", "Male")[0] == "Gastroenterology"
+    assert triage.route("fever and stomach pain", "Male")[0] == "General Medicine"  # two areas tie -> general
+    assert triage.route("chest pain and palpitations", "Male")[0] == "Cardiology"
+    assert triage.route("menstrual cramps", "Male")[0] == "General Medicine"  # gynecology rules are not applied to males
+    assert triage.route("menstrual cramps", "Female")[0] == "Gynecology"
+    assert triage.route("feeling odd", "Male")[0] == "General Medicine"
+    spec, reason = triage.route("stomach pain", "Male", chosen="cardiologist")
+    assert spec == "Cardiology" and "patient" in reason
+    assert triage.normalize_specialty("Orthopaedic") == "Orthopedics" and triage.normalize_specialty("wizard") is None
+
+
+def _login(email, password):
+    r = client.post("/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _make_doctor(admin_headers, name, email, specialization):
+    r = client.post("/admin/doctors", headers=admin_headers, json={
+        "name": name, "email": email, "password": "longpass1", "specialization": specialization})
+    assert r.status_code in (200, 409), r.text
+    return _login(email, "longpass1")
+
+
+def test_patient_is_routed_and_only_that_specialty_sees_it(doctor_headers, admin_headers):
+    gastro = _make_doctor(admin_headers, "Dr. Gut", "gut@test.local", "Gastroenterologist")  # alias is normalised
+    cardio = _make_doctor(admin_headers, "Dr. Heart", "heart@test.local", "Cardiology")
+    payload = {k: v for k, v in PATIENT.items() if k != "specialty"}
+    created = client.post("/patients", json={**payload, "symptoms": "stomach pain and vomiting"}).json()
+    pid = created["id"]
+    assert created["specialty"] == "Gastroenterology" and created["routing_reason"]
+
+    # the gastro doctor can see and work on it
+    assert client.get(f"/doctor/patients/{pid}", headers=gastro).status_code == 200
+    assert pid in [p["id"] for p in client.get("/doctor/patients", headers=gastro).json()]
+    assert client.post(f"/patients/{pid}/generate-draft", headers=gastro).status_code == 200
+
+    # general medicine and cardiology doctors cannot -- on any endpoint
+    for hdrs in (doctor_headers, cardio):
+        assert pid not in [p["id"] for p in client.get("/doctor/patients", headers=hdrs).json()]
+        assert pid not in [p["id"] for p in client.get("/patients", headers=hdrs).json()]
+        assert client.get(f"/doctor/patients/{pid}", headers=hdrs).status_code == 403
+        assert client.get(f"/patients/{pid}", headers=hdrs).status_code == 403
+        assert client.get(f"/patients/{pid}/draft", headers=hdrs).status_code == 403
+        assert client.get(f"/patients/{pid}/lab-reports", headers=hdrs).status_code == 403
+        assert client.post(f"/patients/{pid}/generate-draft", headers=hdrs).status_code == 403
+        assert client.post(f"/doctor/patients/{pid}/reset-access-code", headers=hdrs).status_code == 403
+        assert client.post(f"/doctor/patients/{pid}/transfer", headers=hdrs,
+                           json={"specialty": "Cardiology", "reason": "not mine"}).status_code == 403
+    draft = client.get(f"/patients/{pid}/draft", headers=gastro).json()
+    r = client.post(f"/doctor/review/{draft['id']}", headers=cardio, json={"decision": "rejected"})
+    assert r.status_code == 403
+
+    # admin sees everything
+    assert client.get(f"/doctor/patients/{pid}", headers=admin_headers).status_code == 200
+
+
+def test_transfer_moves_case_and_is_audited(doctor_headers, admin_headers):
+    gastro = _make_doctor(admin_headers, "Dr. Gut", "gut@test.local", "Gastroenterology")
+    cardio = _make_doctor(admin_headers, "Dr. Heart", "heart@test.local", "Cardiology")
+    payload = {k: v for k, v in PATIENT.items() if k != "specialty"}
+    pid = client.post("/patients", json={**payload, "symptoms": "stomach pain"}).json()["id"]
+
+    assert client.post(f"/doctor/patients/{pid}/transfer", headers=gastro,
+                       json={"specialty": "Gastroenterology", "reason": "same"}).status_code == 400
+    assert client.post(f"/doctor/patients/{pid}/transfer", headers=gastro,
+                       json={"specialty": "Astrology", "reason": "stars"}).status_code == 422
+    r = client.post(f"/doctor/patients/{pid}/transfer", headers=gastro,
+                    json={"specialty": "Cardiology", "reason": "pain is cardiac in origin"})
+    assert r.status_code == 200 and r.json()["specialty"] == "Cardiology"
+    assert "Transferred from Gastroenterology" in r.json()["routing_reason"]
+
+    assert client.get(f"/doctor/patients/{pid}", headers=gastro).status_code == 403  # no longer theirs
+    assert client.get(f"/doctor/patients/{pid}", headers=cardio).status_code == 200
+
+    log = client.get(f"/admin/audit-log?patient_id={pid}", headers=admin_headers).json()
+    moves = [e for e in log if e["action"] == "patient.transferred"]
+    assert moves and moves[0]["detail"] == "Gastroenterology -> Cardiology"
+    assert "cardiac" not in str(log)  # the free-text reason is not copied into the audit log
+
+
+def test_specialty_validation_and_listing():
+    assert client.post("/patients", json={**PATIENT, "specialty": "Astrology"}).status_code == 422
+    auto = client.post("/patients", json={**PATIENT, "specialty": "auto", "symptoms": "skin rash and itching"}).json()
+    assert auto["specialty"] == "Dermatology"
+    body = client.get("/specialties").json()
+    assert "Cardiology" in body["specialties"] and body["default"] == "General Medicine"
+
+
+def test_doctor_specialization_is_validated(admin_headers):
+    bad = {"name": "Dr. X", "email": "x@test.local", "password": "longpass1", "specialization": "Wizardry"}
+    assert client.post("/admin/doctors", headers=admin_headers, json=bad).status_code == 422
+
+
+# ---- Regression tests for the specialty-routing fixes ----
+def test_blank_department_from_the_intake_form_routes_automatically():
+    """The React form sends specialty "" when the patient leaves 'route my case automatically' selected."""
+    r = client.post("/patients", json={**PATIENT, "specialty": "", "symptoms": "skin rash and itching"})
+    assert r.status_code == 200, r.text
+    assert r.json()["specialty"] == "Dermatology"
+
+
+def test_everyday_department_names_are_understood(admin_headers):
+    import triage
+
+    assert triage.normalize_specialty("Skin") == "Dermatology"      # a real doctor was saved as "Skin"
+    assert triage.normalize_specialty("  heart ") == "Cardiology"
+    assert all(v in triage.SPECIALTIES for v in triage._ALIASES.values())  # no alias points nowhere
+
+    # a doctor whose specialization is the lay word "Skin" sees Dermatology cases
+    db = SessionLocal()
+    if not db.query(models.Doctor).filter_by(email="skin@test.local").first():
+        db.add(models.Doctor(name="Dr. Skin", email="skin@test.local", password_hash=hash_password("longpass1"),
+                             specialization="Skin"))
+        db.commit()
+    db.close()
+    skin = _login("skin@test.local", "longpass1")
+    pid = client.post("/patients", json={**PATIENT, "specialty": "", "symptoms": "itchy rash on skin"}).json()["id"]
+    assert client.get(f"/doctor/patients/{pid}", headers=skin).status_code == 200
+
+
+def test_profile_specialization_is_validated_and_can_be_cleared(doctor_headers):
+    assert client.put("/auth/me", headers=doctor_headers, json={"specialization": "Wizardry"}).status_code == 422
+    r = client.put("/auth/me", headers=doctor_headers, json={"specialization": "general physician"})
+    assert r.status_code == 200 and r.json()["specialization"] == "General Medicine"
+    r = client.put("/auth/me", headers=doctor_headers, json={"specialization": ""})  # "" = clear it
+    assert r.status_code == 200 and r.json()["specialization"] is None
+
+
+def test_transfer_needs_a_reason(doctor_headers):
+    pid = _new_patient()["id"]
+    r = client.post(f"/doctor/patients/{pid}/transfer", headers=doctor_headers,
+                    json={"specialty": "Cardiology", "reason": "x"})
+    assert r.status_code == 422
+
+
+def test_doctor_list_patients_batch_parity(doctor_headers):
+    p_no_draft = _new_patient()["id"]
+    p_multi_draft = _new_patient()["id"]
+    d1 = client.post(f"/patients/{p_multi_draft}/generate-draft", headers=doctor_headers).json()
+    d2 = client.post(f"/patients/{p_multi_draft}/generate-draft", headers=doctor_headers).json()
+    assert d2["id"] > d1["id"]
+
+    cards = {c["id"]: c for c in client.get("/doctor/patients", headers=doctor_headers).json()}
+    for pid in (p_no_draft, p_multi_draft):
+        single = client.get(f"/doctor/patients/{pid}", headers=doctor_headers).json()
+        assert cards[pid] == single
+    assert cards[p_no_draft]["latest_draft"] is None
+    assert cards[p_multi_draft]["latest_draft"]["id"] == d2["id"]
+
+
+def test_ai_status_uses_lightweight_probe(doctor_headers, monkeypatch):
+    import ai_service
+
+    seen = []
+
+    class OkProbe:
+        status_code = 200
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
+
+    def fake_post(url, **kw):
+        seen.append(kw["json"])
+        return OkProbe()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(ai_service.requests, "post", fake_post)
+    r = client.get("/doctor/ai-status", headers=doctor_headers)
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert len(seen) == 1
+    assert seen[0]["generationConfig"]["maxOutputTokens"] <= 16
+    assert "diet_plan" not in seen[0]["contents"][0]["parts"][0]["text"]
+
+
+def test_build_deidentifier_matches_deidentify():
+    from deid import build_deidentifier, deidentify
+
+    clean = build_deidentifier("Asha Rao", "9876543210")
+    samples = [
+        "Patient: Asha Rao, Phone: 9876543210, Email: asha@example.com",
+        "Aadhaar 1234 5678 9012 PAN ABCDE1234F report for Asha Rao",
+        "Glucose 165 mg/dL, HbA1c 7.4%",
+    ]
+    for s in samples:
+        assert clean(s) == deidentify(s, "Asha Rao", "9876543210")

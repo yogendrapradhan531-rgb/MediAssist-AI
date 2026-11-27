@@ -62,7 +62,9 @@ const postJson = (path, payload, headers = { "Content-Type": "application/json" 
 
 export const api = {
   // ---- Patient-facing (public) ----
-  // Returns { id, full_name, status, access_code } -- the access code is shown only once.
+  specialties: () => fetch(`${API_BASE}/specialties`).then(handle),
+
+  // Returns { id, full_name, status, access_code, specialty, routing_reason } -- the access code is shown only once.
   createPatient: (payload) => postJson("/patients", payload),
 
   // items: [{ file, type: "current" | "previous", date: "YYYY-MM-DD" | "" }]
@@ -101,6 +103,9 @@ export const api = {
   listLabReports: (patientId) =>
     fetch(`${API_BASE}/patients/${patientId}/lab-reports`, { headers: authHeaders() }).then(handle),
 
+  transferPatient: (patientId, specialty, reason) =>
+    postJson(`/doctor/patients/${patientId}/transfer`, { specialty, reason }, authHeaders()),
+
   resetAccessCode: (patientId) => postJson(`/doctor/patients/${patientId}/reset-access-code`, {}, authHeaders()),
 
   reviewDraft: (draftId, payload) => postJson(`/doctor/review/${draftId}`, payload, authHeaders()),
@@ -108,15 +113,20 @@ export const api = {
   // Opens the original uploaded lab report (decrypted by the server) in a new tab.
   openLabFile: async (patientId, reportId) => {
     const win = window.open("", "_blank"); // open first so pop-up blockers allow it
-    const res = await fetch(`${API_BASE}/patients/${patientId}/lab-reports/${reportId}/file`, { headers: authHeaders(false) });
-    if (!res.ok) {
+    try {
+      const res = await fetch(`${API_BASE}/patients/${patientId}/lab-reports/${reportId}/file`, { headers: authHeaders(false) });
+      if (!res.ok) {
+        if (win) win.close();
+        return handle(res);
+      }
+      const url = URL.createObjectURL(await res.blob());
+      if (win) win.location.href = url;
+      else window.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
       if (win) win.close();
-      return handle(res);
+      throw err;
     }
-    const url = URL.createObjectURL(await res.blob());
-    if (win) win.location.href = url;
-    else window.location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
 
   // Own profile

@@ -26,26 +26,23 @@ export default function LabReportUploader({ patientId, accessCode, onUploaded })
 
   const addFiles = (fileList) => {
     setResults(null);
-    setError(null);
     const incoming = Array.from(fileList || []);
-    setItems((current) => {
-      const room = MAX_FILES - current.length;
-      if (incoming.length > room) setError(`You can upload up to ${MAX_FILES} files at a time.`);
-      return [
-        ...current,
-        ...incoming.slice(0, Math.max(room, 0)).map((file) => ({ key: nextKey++, file, type: "current", date: "" })),
-      ];
-    });
+    const room = Math.max(MAX_FILES - items.length, 0);
+    setError(incoming.length > room ? `You can upload up to ${MAX_FILES} files at a time.` : null);
+    if (room > 0 && incoming.length > 0) {
+      const accepted = incoming.slice(0, room).map((file) => ({ key: nextKey++, file, type: "current", date: "" }));
+      setItems((current) => [...current, ...accepted].slice(0, MAX_FILES));
+    }
     if (inputRef.current) inputRef.current.value = "";
   };
 
   const update = (key, patch) => setItems((all) => all.map((it) => (it.key === key ? { ...it, ...patch } : it)));
   const remove = (key) => setItems((all) => all.filter((it) => it.key !== key));
 
-  const tooBig = items.filter((it) => it.file.size > MAX_MB * 1024 * 1024);
+  const hasTooBig = items.some((it) => it.file.size > MAX_MB * 1024 * 1024);
 
   const upload = async () => {
-    if (!items.length || tooBig.length) return;
+    if (!items.length || hasTooBig) return;
     const sent = items;
     setBusy(true);
     setError(null);
@@ -142,7 +139,7 @@ export default function LabReportUploader({ patientId, accessCode, onUploaded })
         <button
           type="button"
           onClick={upload}
-          disabled={busy || tooBig.length > 0}
+          disabled={busy || hasTooBig}
           className="mt-3 text-xs font-semibold bg-slate-700 hover:bg-slate-800 disabled:opacity-50 text-white px-3 py-2 rounded-lg"
         >
           {busy

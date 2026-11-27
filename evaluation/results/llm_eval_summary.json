@@ -1,0 +1,19 @@
+{
+  "cases_evaluated": 6,
+  "cases_with_unsafe_suggestion": 0,
+  "unsafe_case_rate_llm_alone": 0.0,
+  "B_shipped_rule_engine": {
+    "tp": 0,
+    "fp": 0,
+    "fn": 0,
+    "precision": null,
+    "recall": null,
+    "f1": null
+  },
+  "gold_files": [
+    "C:\\Users\\ASUS\\Downloads\\mini project mediassist ai\\mediassist-full\\evaluation\\data\\starter_interactions.csv"
+  ],
+  "extend_files": null,
+  "generation_failures": 14,
+  "model": "gemini-2.5-flash-lite"
+}

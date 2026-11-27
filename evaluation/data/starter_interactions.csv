@@ -1,0 +1,32 @@
+drug_a,drug_b,severity,note
+warfarin,aspirin,major,increased bleeding risk
+warfarin,ibuprofen,major,increased bleeding risk
+warfarin,naproxen,major,increased bleeding risk
+warfarin,diclofenac,major,increased bleeding risk
+warfarin,clopidogrel,major,increased bleeding risk
+warfarin,fluconazole,major,raised INR
+warfarin,metronidazole,major,raised INR
+warfarin,ciprofloxacin,moderate,raised INR
+aspirin,ibuprofen,moderate,ibuprofen can blunt aspirin's antiplatelet effect
+aspirin,naproxen,moderate,additive GI bleeding risk
+ibuprofen,naproxen,moderate,duplicate NSAID therapy
+ibuprofen,diclofenac,moderate,duplicate NSAID therapy
+ibuprofen,lisinopril,moderate,NSAIDs reduce ACE-inhibitor effect and stress the kidney
+ibuprofen,lithium,major,raised lithium levels
+ibuprofen,methotrexate,major,raised methotrexate levels
+ibuprofen,sertraline,moderate,increased bleeding risk
+naproxen,sertraline,moderate,increased bleeding risk
+diclofenac,sertraline,moderate,increased bleeding risk
+metformin,alcohol,moderate,risk of lactic acidosis
+simvastatin,clarithromycin,major,raised statin levels and myopathy risk
+atorvastatin,clarithromycin,major,raised statin levels and myopathy risk
+sildenafil,nitroglycerin,major,severe hypotension
+lisinopril,spironolactone,major,hyperkalaemia
+lisinopril,potassium chloride,major,hyperkalaemia
+enalapril,spironolactone,major,hyperkalaemia
+clopidogrel,omeprazole,moderate,omeprazole reduces clopidogrel activation
+tramadol,sertraline,major,serotonin syndrome and seizure risk
+linezolid,sertraline,major,serotonin syndrome
+methotrexate,trimethoprim,major,bone marrow suppression
+digoxin,clarithromycin,major,digoxin toxicity
+theophylline,ciprofloxacin,major,theophylline toxicity

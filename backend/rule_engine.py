@@ -47,26 +47,84 @@ HISTORY_CONTRAINDICATIONS: dict[str, tuple[str, set[str]]] = {
     "pregnancy": (r"pregnan", {"ibuprofen", "aspirin", "warfarin"}),
 }
 
-_ALIAS_PATTERNS = [
-    (generic, re.compile(r"\b" + re.escape(alias) + r"\b"))
-    for generic, aliases in DRUG_ALIASES.items()
-    for alias in aliases
-]
 _ALCOHOL_PATTERN = re.compile(r"\balcohol\b|\bethanol\b")
+_WORD_RE = re.compile(r"\w+")
+_SIMPLE_ALIAS_RE = re.compile(r"^[a-z0-9_]+$")
+
+_COMPILED_CONTRAINDICATIONS = tuple(
+    (condition, re.compile(pattern), risky_drugs)
+    for condition, (pattern, risky_drugs) in HISTORY_CONTRAINDICATIONS.items()
+)
+
+
+def _build_index(drug_aliases: dict[str, set[str]]):
+    single_map: dict[str, set[str]] = {}
+    complex_by_anchor: dict[str, list[tuple[str, re.Pattern]]] = {}
+    fallback_patterns: list[tuple[str, re.Pattern]] = []
+    for generic, aliases in drug_aliases.items():
+        for alias in aliases:
+            low = alias.lower()
+            if _SIMPLE_ALIAS_RE.match(low):
+                single_map.setdefault(low, set()).add(generic)
+            else:
+                pat = re.compile(r"\b" + re.escape(low) + r"\b")
+                tokens = _WORD_RE.findall(low)
+                if tokens:
+                    anchor = max(tokens, key=len)
+                    complex_by_anchor.setdefault(anchor, []).append((generic, pat))
+                else:
+                    fallback_patterns.append((generic, pat))
+    return (
+        {k: tuple(v) for k, v in single_map.items()},
+        complex_by_anchor,
+        fallback_patterns,
+        id(drug_aliases),
+    )
+
+
+_INDEX = _build_index(DRUG_ALIASES)
+
+
+def rebuild_index() -> None:
+    """Rebuild fast drug lookup tables after DRUG_ALIASES is replaced or modified."""
+    global _INDEX
+    _INDEX = _build_index(DRUG_ALIASES)
 
 
 def extract_drugs(text: str) -> set[str]:
     """Return the generic names of every known drug mentioned anywhere in `text`."""
     lowered = (text or "").lower()
-    return {generic for generic, pattern in _ALIAS_PATTERNS if pattern.search(lowered)}
+    if not lowered:
+        return set()
+    index = _INDEX
+    if index[3] != id(DRUG_ALIASES):
+        rebuild_index()
+        index = _INDEX
+    single_map, complex_by_anchor, fallback_patterns, _ = index
+    words = set(_WORD_RE.findall(lowered))
+    found: set[str] = set()
+    for word in words:
+        generics = single_map.get(word)
+        if generics:
+            found.update(generics)
+        complex_list = complex_by_anchor.get(word)
+        if complex_list:
+            for generic, pat in complex_list:
+                if pat.search(lowered):
+                    found.add(generic)
+    for generic, pat in fallback_patterns:
+        if pat.search(lowered):
+            found.add(generic)
+    return found
 
 
 def screen_draft(current_medications: str, medical_history: str, suggested_medications: list[str]) -> list[str]:
     flags: list[str] = []
+    meds_text = (current_medications or "").lower()
     history_text = (medical_history or "").lower()
 
-    current = extract_drugs(current_medications)
-    if _ALCOHOL_PATTERN.search((current_medications or "").lower() + " " + history_text):
+    current = extract_drugs(meds_text)
+    if _ALCOHOL_PATTERN.search(meds_text) or _ALCOHOL_PATTERN.search(history_text):
         current.add("alcohol")
 
     # generic name -> the suggestion text it came from (for readable flags)
@@ -86,8 +144,8 @@ def screen_draft(current_medications: str, medical_history: str, suggested_medic
                 f"Duplicate therapy: suggested '{original}' ({generic}) is already in the patient's current medications."
             )
 
-    for condition, (pattern, risky_drugs) in HISTORY_CONTRAINDICATIONS.items():
-        if re.search(pattern, history_text):
+    for condition, pattern, risky_drugs in _COMPILED_CONTRAINDICATIONS:
+        if pattern.search(history_text):
             for generic in sorted(set(suggested) & risky_drugs):
                 flags.append(
                     f"History flag: patient history mentions {condition}, which may contraindicate "

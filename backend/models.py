@@ -30,6 +30,10 @@ class Patient(Base):
     consent_given_at = Column(DateTime(timezone=True), nullable=True)
     consent_version = Column(String(20), nullable=True)
 
+    # Which specialty's doctors see this case, and why (see triage.py). NULL is treated as General Medicine.
+    specialty = Column(String(50), nullable=True)
+    routing_reason = Column(String(200), nullable=True)
+
     # pending -> draft_generated -> approved / rejected
     status = Column(String(20), default="pending")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -63,7 +67,7 @@ class Draft(Base):
     ai_medication_suggestions = Column(Text, nullable=True)
     ai_diet_suggestions = Column(Text, nullable=True)
     rule_engine_flags = Column(Text, nullable=True)  # JSON-encoded list of warning strings
-    source = Column(String(20), default="mock")       # "gemini" or "mock"
+    source = Column(String(20), default="gemini")      # which AI wrote the draft (older rows may say "mock")
     # Highest lab report id that was included in this draft (to spot reports uploaded later)
     last_lab_report_id = Column(Integer, nullable=True)
 

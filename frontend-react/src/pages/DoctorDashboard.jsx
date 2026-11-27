@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { memo, useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { LogOut, AlertTriangle, CheckCircle2, Sparkles, RefreshCw, FileText, KeyRound, Trash2, Settings, ExternalLink } from "lucide-react";
+import { ArrowRightLeft, LogOut, AlertTriangle, CheckCircle2, Sparkles, RefreshCw, FileText, KeyRound, Trash2, Settings, ExternalLink } from "lucide-react";
 import { api, session } from "../lib/api";
 import DietPlanView from "../components/DietPlanView";
+import { useSpecialties } from "../lib/useSpecialties";
 
 const STATUS_STYLES = {
   pending: "bg-amber-100 text-amber-800",
@@ -26,6 +27,7 @@ export default function DoctorDashboard() {
   const navigate = useNavigate();
   const doctorName = session.doctorName;
   const [me, setMe] = useState(null);
+  const specialties = useSpecialties();
 
   const logout = useCallback(() => {
     session.clear();
@@ -61,10 +63,29 @@ export default function DoctorDashboard() {
       navigate("/doctor/login");
       return;
     }
-    load();
-    api.aiStatus().then(setAiStatus).catch(() => setAiStatus(null));
-    api.getMe().then(setMe).catch(() => setMe(null));
-  }, [load, navigate]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await api.doctorListPatients();
+        if (!cancelled) {
+          setPatients(list);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (err.status === 401) logout();
+          else setError(err.message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    api.aiStatus().then((res) => { if (!cancelled) setAiStatus(res); }).catch(() => { if (!cancelled) setAiStatus(null); });
+    api.getMe().then((res) => { if (!cancelled) setMe(res); }).catch(() => { if (!cancelled) setMe(null); });
+    return () => {
+      cancelled = true;
+    };
+  }, [logout, navigate]);
 
   return (
     <div className="min-h-screen bg-slate-100 py-10 px-4">
@@ -73,6 +94,9 @@ export default function DoctorDashboard() {
           <h1 className="text-2xl font-bold text-blue-900">Doctor Dashboard</h1>
           <div className="flex items-center gap-3">
             <span className="text-sm text-slate-500">Signed in as {doctorName}</span>
+            <span className="text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-100 rounded-full px-2.5 py-1">
+              {session.isAdmin ? "All departments" : me?.specialization || "General Medicine"}
+            </span>
             {session.isAdmin && (
               <Link
                 to="/doctor/admin"
@@ -106,7 +130,7 @@ export default function DoctorDashboard() {
             <strong>AI drafts:</strong>{" "}
             {aiStatus.ok
               ? aiStatus.detail
-              : `using the offline mock generator. ${aiStatus.configured ? "Gemini error: " : ""}${aiStatus.detail}`}
+              : `unavailable, so drafts cannot be generated right now. ${aiStatus.configured ? "Gemini error: " : ""}${aiStatus.detail}`}
           </p>
         )}
 
@@ -122,6 +146,7 @@ export default function DoctorDashboard() {
             <PatientCard
               key={`${p.id}:${p.latest_draft?.id ?? "none"}`}
               patient={p}
+              specialties={specialties}
               onChanged={load}
               onError={handleError}
               isAdmin={session.isAdmin}
@@ -133,51 +158,111 @@ export default function DoctorDashboard() {
   );
 }
 
-function PatientCard({ patient, onChanged, onError, isAdmin }) {
+const ReviewEditor = memo(function ReviewEditor({ draft, busy, onSubmit }) {
+  const [notes, setNotes] = useState(draft.ai_diagnosis_notes || "");
+  const [meds, setMeds] = useState(draft.ai_medication_suggestions || "");
+  const [diet, setDiet] = useState(draft.ai_diet_suggestions || "");
+  const nothingToApprove = ![notes, meds, diet].some((v) => v.trim());
+
+  return (
+    <div className="border-t border-dashed border-slate-200 mt-4 pt-4 space-y-3">
+      <label className="block">
+        <span className="block text-xs font-semibold text-slate-600 mb-1">Final Notes</span>
+        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="input text-sm" />
+      </label>
+      <label className="block">
+        <span className="block text-xs font-semibold text-slate-600 mb-1">Final Medications</span>
+        <input value={meds} onChange={(e) => setMeds(e.target.value)} className="input text-sm" />
+      </label>
+      <label className="block">
+        <span className="block text-xs font-semibold text-slate-600 mb-1">
+          Final Diet Plan <span className="font-normal text-slate-400">(edit freely; keep headings in CAPITALS and start items with •)</span>
+        </span>
+        <textarea value={diet} onChange={(e) => setDiet(e.target.value)} rows={12} className="input text-sm font-mono" />
+      </label>
+      <div className="flex gap-3">
+        <button
+          onClick={() => onSubmit("approved", { final_notes: notes, final_medications: meds, final_diet: diet })}
+          disabled={busy !== null || nothingToApprove}
+          title={nothingToApprove ? "Fill in at least one field before approving" : undefined}
+          className="bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+        >
+          {busy === "approved" ? "Approving…" : "Approve"}
+        </button>
+        <button
+          onClick={() => onSubmit("rejected", { final_notes: notes, final_medications: meds, final_diet: diet })}
+          disabled={busy !== null}
+          className="bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+        >
+          {busy === "rejected" ? "Rejecting…" : "Reject"}
+        </button>
+      </div>
+    </div>
+  );
+});
+
+const PatientCard = memo(function PatientCard({ patient, specialties, onChanged, onError, isAdmin }) {
   const draft = patient.latest_draft;
-  const [notes, setNotes] = useState(draft?.ai_diagnosis_notes || "");
-  const [meds, setMeds] = useState(draft?.ai_medication_suggestions || "");
-  const [diet, setDiet] = useState(draft?.ai_diet_suggestions || "");
   const [busy, setBusy] = useState(null); // "draft" | "approved" | "rejected" | null
   const [error, setError] = useState(null);
   const [labReports, setLabReports] = useState(null);
   const [newCode, setNewCode] = useState(null);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [toSpecialty, setToSpecialty] = useState("");
+  const [reason, setReason] = useState("");
 
-  let flags = [];
-  try {
-    flags = JSON.parse(draft?.rule_engine_flags || "[]");
-  } catch {
-    flags = [];
-  }
+  const rawFlags = draft?.rule_engine_flags;
+  const draftId = draft?.id;
 
-  const run = async (kind, action) => {
-    setBusy(kind);
-    setError(null);
+  const flags = useMemo(() => {
     try {
-      await action();
-      await onChanged();
-    } catch (err) {
-      try {
-        onError(err);
-      } catch (e) {
-        setError(e.message);
-      }
-    } finally {
-      setBusy(null);
+      return JSON.parse(rawFlags || "[]");
+    } catch {
+      return [];
     }
-  };
+  }, [rawFlags]);
+
+  const sortedReports = useMemo(() => (labReports ? sortReports(labReports) : null), [labReports]);
+
+  const availableSpecialties = useMemo(
+    () => specialties.filter((s) => s !== (patient.specialty || "General Medicine")),
+    [specialties, patient.specialty],
+  );
+
+  const run = useCallback(
+    async (kind, action) => {
+      setBusy(kind);
+      setError(null);
+      try {
+        await action();
+        await onChanged();
+      } catch (err) {
+        try {
+          onError(err);
+        } catch (e) {
+          setError(e.message);
+        }
+      } finally {
+        setBusy(null);
+      }
+    },
+    [onChanged, onError],
+  );
 
   const generateDraft = () => run("draft", () => api.generateDraft(patient.id));
 
-  const submitReview = (decision) =>
-    run(decision, () =>
-      api.reviewDraft(draft.id, {
-        decision,
-        final_notes: notes,
-        final_medications: meds,
-        final_diet: diet,
-      }),
-    );
+  const transfer = () => run("transfer", () => api.transferPatient(patient.id, toSpecialty, reason.trim()));
+
+  const submitReview = useCallback(
+    (decision, fields) =>
+      run(decision, () =>
+        api.reviewDraft(draftId, {
+          decision,
+          ...fields,
+        }),
+      ),
+    [draftId, run],
+  );
 
   const toggleLabReports = async () => {
     if (labReports) {
@@ -230,7 +315,6 @@ function PatientCard({ patient, onChanged, onError, isAdmin }) {
     }
   };
 
-  const nothingToApprove = ![notes, meds, diet].some((v) => v.trim());
   const reviewed = patient.status === "approved" || patient.status === "rejected";
 
   return (
@@ -272,6 +356,46 @@ function PatientCard({ patient, onChanged, onError, isAdmin }) {
         </p>
       )}
 
+      <p className="text-xs text-slate-500 mb-2">
+        <strong className="text-slate-700">{patient.specialty || "General Medicine"}</strong>
+        {patient.routing_reason ? ` · ${patient.routing_reason}` : ""}
+        {!reviewed && (
+          <button
+            onClick={() => setTransferOpen((o) => !o)}
+            className="ml-2 inline-flex items-center gap-1 text-blue-800 font-semibold hover:underline"
+          >
+            <ArrowRightLeft size={12} /> Transfer
+          </button>
+        )}
+      </p>
+
+      {transferOpen && !reviewed && (
+        <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg p-3 mb-3 text-sm">
+          <select value={toSpecialty} onChange={(e) => setToSpecialty(e.target.value)} className="input max-w-[12rem]">
+            <option value="">Move to&hellip;</option>
+            {availableSpecialties.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={120}
+            placeholder="Reason (e.g. pain is cardiac in origin)"
+            className="input flex-1 min-w-[12rem]"
+          />
+          <button
+            onClick={transfer}
+            disabled={busy !== null || !toSpecialty || reason.trim().length < 3}
+            className="bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-semibold px-3 py-2 rounded-lg"
+          >
+            {busy === "transfer" ? "Moving…" : "Transfer case"}
+          </button>
+        </div>
+      )}
+
       <div className="text-sm text-slate-600 space-y-0.5 mb-3">
         <LongText label="Symptoms" text={patient.symptoms} />
         <LongText label="History" text={patient.medical_history || "None reported"} />
@@ -285,9 +409,9 @@ function PatientCard({ patient, onChanged, onError, isAdmin }) {
         )}
       </div>
 
-      {labReports && (
+      {sortedReports && (
         <div className="mb-3 space-y-2">
-          {sortReports(labReports).map((r) => (
+          {sortedReports.map((r) => (
             <div key={r.id} className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs">
               <p className="flex flex-wrap items-center gap-2 font-semibold text-slate-700 mb-1">
                 <span className="break-all">{r.original_filename}</span>
@@ -372,39 +496,7 @@ function PatientCard({ patient, onChanged, onError, isAdmin }) {
       )}
 
       {patient.status === "draft_generated" && draft && (
-        <div className="border-t border-dashed border-slate-200 mt-4 pt-4 space-y-3">
-          <label className="block">
-            <span className="block text-xs font-semibold text-slate-600 mb-1">Final Notes</span>
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="input text-sm" />
-          </label>
-          <label className="block">
-            <span className="block text-xs font-semibold text-slate-600 mb-1">Final Medications</span>
-            <input value={meds} onChange={(e) => setMeds(e.target.value)} className="input text-sm" />
-          </label>
-          <label className="block">
-            <span className="block text-xs font-semibold text-slate-600 mb-1">
-              Final Diet Plan <span className="font-normal text-slate-400">(edit freely; keep headings in CAPITALS and start items with •)</span>
-            </span>
-            <textarea value={diet} onChange={(e) => setDiet(e.target.value)} rows={12} className="input text-sm font-mono" />
-          </label>
-          <div className="flex gap-3">
-            <button
-              onClick={() => submitReview("approved")}
-              disabled={busy !== null || nothingToApprove}
-              title={nothingToApprove ? "Fill in at least one field before approving" : undefined}
-              className="bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg"
-            >
-              {busy === "approved" ? "Approving…" : "Approve"}
-            </button>
-            <button
-              onClick={() => submitReview("rejected")}
-              disabled={busy !== null}
-              className="bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg"
-            >
-              {busy === "rejected" ? "Rejecting…" : "Reject"}
-            </button>
-          </div>
-        </div>
+        <ReviewEditor draft={draft} busy={busy} onSubmit={submitReview} />
       )}
 
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
@@ -423,7 +515,7 @@ function PatientCard({ patient, onChanged, onError, isAdmin }) {
       )}
     </div>
   );
-}
+});
 
 // Oldest first, so previous reports read before current ones.
 function sortReports(reports) {

@@ -33,6 +33,7 @@ Run with: uvicorn main:app --reload
 
 import env_loader  # noqa: F401  (must be first: loads backend/.env before other modules read settings)
 
+import asyncio
 import json
 import os
 import time
@@ -43,13 +44,15 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Respon
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload, load_only
 
 import models
 import schemas
+import triage
 import file_crypto
-from ai_service import check_gemini, describe_gemini_setup, generate_draft
+from ai_service import AIUnavailableError, check_gemini, describe_gemini_setup, generate_draft
 from audit import log_event
 from auth import (
     create_access_token,
@@ -62,7 +65,7 @@ from auth import (
     verify_password,
 )
 from database import get_db, init_db
-from deid import deidentify
+from deid import build_deidentifier
 from lab_context import build_lab_context
 from ocr_service import OCRUnavailableError, extract_text
 from rule_engine import screen_draft
@@ -108,10 +111,42 @@ def root():
 # ---------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------
-def _get_patient_or_404(db: Session, patient_id: int) -> models.Patient:
+def _doctor_specialty(doctor: models.Doctor) -> str:
+    """The specialty whose cases this doctor sees (no/unknown specialization = General Medicine)."""
+    return triage.normalize_specialty(doctor.specialization) or triage.DEFAULT_SPECIALTY
+
+
+def _patient_specialty(patient: models.Patient) -> str:
+    return patient.specialty or triage.DEFAULT_SPECIALTY
+
+
+def _can_access(doctor: models.Doctor, patient: models.Patient) -> bool:
+    """Admins see every case; a doctor sees only cases routed to their own specialty."""
+    return doctor.role == "admin" or _patient_specialty(patient) == _doctor_specialty(doctor)
+
+
+def _visible_patients(db: Session, doctor: models.Doctor):
+    q = db.query(models.Patient)
+    if doctor.role != "admin":
+        spec = _doctor_specialty(doctor)
+        cond = models.Patient.specialty == spec
+        if spec == triage.DEFAULT_SPECIALTY:
+            cond = or_(cond, models.Patient.specialty.is_(None))
+        q = q.filter(cond)
+    return q
+
+
+def _get_patient_or_404(db: Session, patient_id: int, doctor: models.Doctor | None = None) -> models.Patient:
+    """With `doctor`, also enforces that the case belongs to that doctor's specialty."""
     patient = db.query(models.Patient).filter(models.Patient.id == patient_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
+    if doctor is not None and not _can_access(doctor, patient):
+        raise HTTPException(
+            status_code=403,
+            detail=f"This case is assigned to {_patient_specialty(patient)}, outside your specialty "
+                   f"({_doctor_specialty(doctor)}). Ask the assigned department, or an admin, to transfer it.",
+        )
     return patient
 
 
@@ -137,11 +172,28 @@ _MAX_FAILURES = 10
 _WINDOW_SECONDS = 15 * 60
 
 
-def _check_rate_limit(key: str):
-    attempts = _FAILED_ATTEMPTS[key]
-    now = time.monotonic()
+def _prune_attempts(attempts: deque, now: float) -> None:
     while attempts and now - attempts[0] > _WINDOW_SECONDS:
         attempts.popleft()
+
+
+def _check_rate_limit(key: str):
+    now = time.monotonic()
+    if len(_FAILED_ATTEMPTS) > 1000:
+        stale = []
+        for k, q in _FAILED_ATTEMPTS.items():
+            _prune_attempts(q, now)
+            if not q:
+                stale.append(k)
+        for k in stale:
+            _FAILED_ATTEMPTS.pop(k, None)
+    attempts = _FAILED_ATTEMPTS.get(key)
+    if not attempts:
+        return
+    _prune_attempts(attempts, now)
+    if not attempts:
+        _FAILED_ATTEMPTS.pop(key, None)
+        return
     if len(attempts) >= _MAX_FAILURES:
         raise HTTPException(status_code=429, detail="Too many failed attempts. Please try again later.")
 
@@ -160,8 +212,11 @@ def _client_key(request: Request) -> str:
 @app.post("/patients", response_model=schemas.PatientCreated)
 def create_patient(patient: schemas.PatientCreate, request: Request, db: Session = Depends(get_db)):
     access_code = generate_access_code()
+    specialty, reason = triage.route(patient.symptoms, patient.gender, patient.specialty)
     db_patient = models.Patient(
-        **patient.model_dump(exclude={"consent"}),
+        **patient.model_dump(exclude={"consent", "specialty"}),
+        specialty=specialty,
+        routing_reason=reason,
         access_code_hash=hash_password(normalize_access_code(access_code)),
         consent_given_at=datetime.now(timezone.utc),
         consent_version=schemas.CONSENT_VERSION,
@@ -170,13 +225,21 @@ def create_patient(patient: schemas.PatientCreate, request: Request, db: Session
     db.commit()
     db.refresh(db_patient)
     log_event(db, "patient.created", request, patient_id=db_patient.id, actor_type="patient",
-              detail=f"consent version {schemas.CONSENT_VERSION}")
+              detail=f"consent version {schemas.CONSENT_VERSION}; routed to {specialty}")
     return {
         "id": db_patient.id,
         "full_name": db_patient.full_name,
         "status": db_patient.status,
         "access_code": access_code,
+        "specialty": specialty,
+        "routing_reason": reason,
     }
+
+
+@app.get("/specialties")
+def list_specialties():
+    """Departments a patient can pick at intake and an admin can assign to a doctor."""
+    return {"specialties": triage.SPECIALTIES, "default": triage.DEFAULT_SPECIALTY}
 
 
 @app.post("/patient-portal/status", response_model=schemas.PatientResult)
@@ -201,6 +264,15 @@ def patient_status(payload: schemas.PatientStatusRequest, request: Request, db: 
         "lab_reports": [
             schemas.LabReportSummary.model_validate(r)
             for r in db.query(models.LabReport)
+            .options(
+                load_only(
+                    models.LabReport.id,
+                    models.LabReport.original_filename,
+                    models.LabReport.report_type,
+                    models.LabReport.report_date,
+                    models.LabReport.uploaded_at,
+                )
+            )
             .filter(models.LabReport.patient_id == patient.id)
             .order_by(models.LabReport.uploaded_at.asc(), models.LabReport.id.asc())
             .all()
@@ -210,6 +282,7 @@ def patient_status(payload: schemas.PatientStatusRequest, request: Request, db: 
     if patient.status in ("approved", "rejected"):
         approval = (
             db.query(models.Approval)
+            .options(joinedload(models.Approval.doctor))
             .join(models.Draft, models.Approval.draft_id == models.Draft.id)
             .filter(models.Draft.patient_id == patient.id)
             .order_by(models.Approval.decided_at.desc(), models.Approval.id.desc())
@@ -250,7 +323,7 @@ def _patient_for_upload(
             _record_failure(key)
             raise HTTPException(status_code=403, detail="A valid access code is required to upload lab reports.")
     else:
-        patient = _get_patient_or_404(db, patient_id)
+        patient = _get_patient_or_404(db, patient_id, doctor)
 
     if patient.status in ("approved", "rejected"):
         raise HTTPException(status_code=409, detail="This case has already been reviewed by a doctor.")
@@ -272,31 +345,96 @@ def _parse_report_date(raw: str | None) -> date | None:
     return parsed
 
 
-async def _process_upload(file: UploadFile, report_type: str, raw_date: str | None) -> tuple[dict, str | None, bytes | None]:
-    """Validate + OCR one file. Returns (result dict, ocr_text or None if it failed, raw bytes)."""
+_MAX_CONCURRENT_OCR = max(1, min(4, os.cpu_count() or 2))
+
+
+def _ocr_and_encrypt(filename: str, data: bytes) -> tuple[str, bytes]:
+    text = extract_text(filename, data)
+    encrypted = file_crypto.encrypt(data)
+    return text, encrypted
+
+
+async def _process_upload(
+    file: UploadFile, report_type: str, raw_date: str | None, sem: asyncio.Semaphore
+) -> tuple[dict, str | None, bytes | None, int]:
+    """Validate + OCR + encrypt one file. Returns (result dict, ocr_text or None, encrypted bytes or None, raw size)."""
     filename = os.path.basename(file.filename or "upload")[:255]
     result = {"filename": filename, "ok": False, "report_type": report_type}
     try:
-        if report_type not in REPORT_TYPES:
-            raise ValueError("Report type must be 'current' or 'previous'.")
-        result["report_date"] = _parse_report_date(raw_date)
+        async with sem:
+            if report_type not in REPORT_TYPES:
+                raise ValueError("Report type must be 'current' or 'previous'.")
+            result["report_date"] = _parse_report_date(raw_date)
 
-        data = await file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise ValueError(f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
-        if not data:
-            raise ValueError("The file is empty.")
+            data = await file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise ValueError(f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+            if not data:
+                raise ValueError("The file is empty.")
 
-        # OCR is slow and CPU-bound: run it off the event loop.
-        text = await run_in_threadpool(extract_text, filename, data)
+            raw_size = len(data)
+            # OCR and encryption are CPU/subprocess-bound: run them off the event loop.
+            text, encrypted = await run_in_threadpool(_ocr_and_encrypt, filename, data)
     except (ValueError, OCRUnavailableError) as e:
         result["error"] = str(e)
-        return result, None, None
+        return result, None, None, 0
+    finally:
+        await file.close()
 
     result.update(ok=True, characters_extracted=len(text))
     if len(text) < 20:
         result["warning"] = "Very little text could be read. If this is a photo, try a sharper, well-lit, straight-on shot."
-    return result, text, data
+    return result, text, encrypted, raw_size
+
+
+def _prepare_upload_batch(
+    db: Session,
+    request: Request,
+    patient_id: int,
+    access_code: str | None,
+    doctor: models.Doctor | None,
+    file_count: int,
+) -> models.Patient:
+    patient = _patient_for_upload(db, request, patient_id, access_code, doctor)
+    existing = db.query(func.count(models.LabReport.id)).filter(models.LabReport.patient_id == patient.id).scalar() or 0
+    if existing + file_count > MAX_REPORTS_PER_PATIENT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A case can have at most {MAX_REPORTS_PER_PATIENT} lab reports ({existing} already uploaded).",
+        )
+    return patient
+
+
+def _save_uploaded_reports(
+    db: Session,
+    request: Request,
+    patient_id: int,
+    doctor: models.Doctor | None,
+    processed: list[tuple[dict, str | None, bytes | None, int]],
+) -> tuple[int, list[dict]]:
+    results, saved = [], []
+    for result, text, encrypted, raw_size in processed:
+        results.append(result)
+        if text is not None:
+            report = models.LabReport(
+                patient_id=patient_id,
+                original_filename=result["filename"],
+                ocr_text=text,
+                report_type=result["report_type"],
+                report_date=result.get("report_date"),
+                file_data=encrypted,  # original kept, encrypted at rest
+                file_size=raw_size,
+            )
+            db.add(report)
+            saved.append((result, report))
+
+    if saved:
+        db.commit()
+        for result, report in saved:
+            result["id"] = report.id
+        log_event(db, "lab_reports.uploaded", request, doctor=doctor, patient_id=patient_id,
+                  actor_type=None if doctor else "patient", detail=f"{len(saved)} file(s)")
+    return len(saved), results
 
 
 @app.post("/patients/{patient_id}/lab-reports", response_model=schemas.LabUploadResponse)
@@ -312,8 +450,6 @@ async def upload_lab_reports(
 ):
     """Upload several lab reports at once, each marked as a current or previous report with an
     optional report date. Each file succeeds or fails on its own; see `results`."""
-    patient = _patient_for_upload(db, request, patient_id, access_code, doctor)
-
     if not 1 <= len(files) <= MAX_FILES_PER_UPLOAD:
         raise HTTPException(status_code=400, detail=f"Upload between 1 and {MAX_FILES_PER_UPLOAD} files at a time.")
     report_types = report_types or ["current"] * len(files)
@@ -321,38 +457,18 @@ async def upload_lab_reports(
     if len(report_types) != len(files) or len(report_dates) != len(files):
         raise HTTPException(status_code=400, detail="Send one report type and one report date (may be empty) per file.")
 
-    existing = db.query(models.LabReport).filter(models.LabReport.patient_id == patient.id).count()
-    if existing + len(files) > MAX_REPORTS_PER_PATIENT:
-        raise HTTPException(
-            status_code=400,
-            detail=f"A case can have at most {MAX_REPORTS_PER_PATIENT} lab reports ({existing} already uploaded).",
+    patient = await run_in_threadpool(_prepare_upload_batch, db, request, patient_id, access_code, doctor, len(files))
+
+    sem = asyncio.Semaphore(_MAX_CONCURRENT_OCR)
+    processed = await asyncio.gather(
+        *(
+            _process_upload(file, (rtype or "current").strip().lower(), rdate, sem)
+            for file, rtype, rdate in zip(files, report_types, report_dates)
         )
+    )
 
-    results, saved = [], []
-    for file, rtype, rdate in zip(files, report_types, report_dates):
-        result, text, data = await _process_upload(file, (rtype or "current").strip().lower(), rdate)
-        results.append(result)
-        if text is not None:
-            report = models.LabReport(
-                patient_id=patient.id,
-                original_filename=result["filename"],
-                ocr_text=text,
-                report_type=result["report_type"],
-                report_date=result.get("report_date"),
-                file_data=file_crypto.encrypt(data),  # original kept, encrypted at rest
-                file_size=len(data),
-            )
-            db.add(report)
-            saved.append((result, report))
-
-    if saved:
-        db.commit()
-        for result, report in saved:
-            result["id"] = report.id
-        log_event(db, "lab_reports.uploaded", request, doctor=doctor, patient_id=patient.id,
-                  actor_type=None if doctor else "patient", detail=f"{len(saved)} file(s)")
-
-    return {"uploaded": len(saved), "failed": len(results) - len(saved), "results": results}
+    uploaded, results = await run_in_threadpool(_save_uploaded_reports, db, request, patient.id, doctor, list(processed))
+    return {"uploaded": uploaded, "failed": len(results) - uploaded, "results": results}
 
 
 @app.post("/patients/{patient_id}/upload-lab-report", response_model=schemas.LabReportReceipt)
@@ -372,7 +488,8 @@ async def upload_lab_report(
     )
     result = response["results"][0]
     if not result["ok"]:
-        status = 503 if "not installed" in (result["error"] or "") or "Poppler" in (result["error"] or "") else 400
+        err = result["error"] or ""
+        status = 503 if "not installed" in err or "Poppler" in err else 400  # OCR tool missing vs. bad file
         raise HTTPException(status_code=status, detail=result["error"])
     return {"id": result["id"], "original_filename": result["filename"], "characters_extracted": result["characters_extracted"]}
 
@@ -384,7 +501,7 @@ def list_lab_reports(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
-    _get_patient_or_404(db, patient_id)
+    _get_patient_or_404(db, patient_id, current_doctor)
     log_event(db, "lab_reports.viewed", request, doctor=current_doctor, patient_id=patient_id)
     return (
         db.query(models.LabReport)
@@ -403,6 +520,7 @@ def get_lab_report_file(
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
     """The original uploaded file, so the doctor can check what OCR read."""
+    _get_patient_or_404(db, patient_id, current_doctor)
     report = (
         db.query(models.LabReport)
         .filter(models.LabReport.id == report_id, models.LabReport.patient_id == patient_id)
@@ -436,7 +554,7 @@ def get_lab_report_file(
 # =========================================================
 @app.get("/patients", response_model=list[schemas.PatientOut])
 def list_patients(db: Session = Depends(get_db), current_doctor: models.Doctor = Depends(get_current_doctor)):
-    return db.query(models.Patient).order_by(models.Patient.created_at.desc(), models.Patient.id.desc()).all()
+    return _visible_patients(db, current_doctor).order_by(models.Patient.created_at.desc(), models.Patient.id.desc()).all()
 
 
 @app.get("/patients/{patient_id}", response_model=schemas.PatientOut)
@@ -445,7 +563,7 @@ def get_patient(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
-    return _get_patient_or_404(db, patient_id)
+    return _get_patient_or_404(db, patient_id, current_doctor)
 
 
 # =========================================================
@@ -458,20 +576,38 @@ def generate_patient_draft(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_doctor)
     if patient.status in ("approved", "rejected"):
         raise HTTPException(status_code=409, detail="This case has already been reviewed; a new draft can't be generated.")
 
     # Fold in ALL of the patient's OCR'd lab reports (previous + current, oldest first)
-    lab_reports = db.query(models.LabReport).filter(models.LabReport.patient_id == patient.id).all()
+    lab_reports = (
+        db.query(models.LabReport)
+        .options(
+            load_only(
+                models.LabReport.id,
+                models.LabReport.original_filename,
+                models.LabReport.ocr_text,
+                models.LabReport.report_type,
+                models.LabReport.report_date,
+                models.LabReport.uploaded_at,
+            )
+        )
+        .filter(models.LabReport.patient_id == patient.id)
+        .all()
+    )
     lab_text = build_lab_context(lab_reports)
 
     # Only clinical content goes to the AI -- names, phone numbers and IDs are removed first.
-    clean = (lambda t: deidentify(t, patient.full_name, patient.contact_number)) if AI_DEIDENTIFY else (lambda t: t)
-    ai_result = generate_draft(
-        clean(patient.symptoms), clean(patient.medical_history or ""), clean(patient.current_medications or ""),
-        clean(lab_text), age=patient.age, sex=patient.gender,
-    )
+    clean = build_deidentifier(patient.full_name, patient.contact_number) if AI_DEIDENTIFY else (lambda t: t)
+    try:
+        ai_result = generate_draft(
+            clean(patient.symptoms), clean(patient.medical_history or ""), clean(patient.current_medications or ""),
+            clean(lab_text), age=patient.age, sex=patient.gender,
+        )
+    except AIUnavailableError as e:
+        # No substitute draft is ever created: the doctor is told plainly and can retry.
+        raise HTTPException(status_code=503, detail=str(e))
 
     flags = screen_draft(
         current_medications=patient.current_medications or "",
@@ -485,7 +621,7 @@ def generate_patient_draft(
         ai_medication_suggestions=", ".join(ai_result.get("medication_suggestions", [])),
         ai_diet_suggestions=ai_result.get("diet_text") or "; ".join(ai_result.get("diet_suggestions", [])),
         rule_engine_flags=json.dumps(flags),
-        source=ai_result.get("source", "mock"),
+        source=ai_result["source"],
         last_lab_report_id=max((r.id for r in lab_reports), default=None),
     )
     db.add(draft)
@@ -503,6 +639,7 @@ def get_latest_draft(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
+    _get_patient_or_404(db, patient_id, current_doctor)
     draft = _latest_draft(db, patient_id)
     if not draft:
         raise HTTPException(status_code=404, detail="No draft found for this patient yet")
@@ -551,11 +688,68 @@ def _with_draft(db: Session, patient: models.Patient) -> schemas.PatientWithDraf
     latest = _latest_draft(db, patient.id)
     if latest:
         item.latest_draft = schemas.DraftOut.model_validate(latest)
-    reports = db.query(models.LabReport.id).filter(models.LabReport.patient_id == patient.id).all()
-    item.lab_report_count = len(reports)
-    if latest:
-        item.has_new_lab_reports = any(rid > (latest.last_lab_report_id or 0) for (rid,) in reports)
+    report_count, max_report_id = (
+        db.query(func.count(models.LabReport.id), func.max(models.LabReport.id))
+        .filter(models.LabReport.patient_id == patient.id)
+        .one()
+    )
+    item.lab_report_count = report_count or 0
+    if latest and max_report_id is not None:
+        item.has_new_lab_reports = max_report_id > (latest.last_lab_report_id or 0)
     return item
+
+
+def _with_drafts_batch(db: Session, patients: list[models.Patient]) -> list[schemas.PatientWithDraft]:
+    """Attach latest draft and lab report stats in O(1) bulk queries instead of 2N per-patient queries."""
+    if not patients:
+        return []
+    patient_ids = [p.id for p in patients]
+    latest_by_patient: dict[int, models.Draft] = {}
+    stats_by_patient: dict[int, tuple[int, int | None]] = {}
+
+    # Chunk IDs to stay well below SQLite's bind-parameter limit even on large clinics.
+    for i in range(0, len(patient_ids), 500):
+        chunk = patient_ids[i : i + 500]
+        ranked = (
+            db.query(
+                models.Draft.id.label("draft_id"),
+                func.row_number()
+                .over(
+                    partition_by=models.Draft.patient_id,
+                    order_by=(models.Draft.created_at.desc(), models.Draft.id.desc()),
+                )
+                .label("rn"),
+            )
+            .filter(models.Draft.patient_id.in_(chunk))
+            .subquery()
+        )
+        for draft in db.query(models.Draft).join(ranked, models.Draft.id == ranked.c.draft_id).filter(ranked.c.rn == 1).all():
+            latest_by_patient[draft.patient_id] = draft
+
+        for pid, cnt, max_id in (
+            db.query(
+                models.LabReport.patient_id,
+                func.count(models.LabReport.id),
+                func.max(models.LabReport.id),
+            )
+            .filter(models.LabReport.patient_id.in_(chunk))
+            .group_by(models.LabReport.patient_id)
+            .all()
+        ):
+            stats_by_patient[pid] = (cnt or 0, max_id)
+
+    out = []
+    for p in patients:
+        item = schemas.PatientWithDraft.model_validate(p)
+        latest = latest_by_patient.get(p.id)
+        if latest:
+            item.latest_draft = schemas.DraftOut.model_validate(latest)
+        cnt, max_id = stats_by_patient.get(p.id, (0, None))
+        item.lab_report_count = cnt
+        if latest and max_id is not None:
+            item.has_new_lab_reports = max_id > (latest.last_lab_report_id or 0)
+        out.append(item)
+    return out
 
 
 @app.get("/doctor/patients", response_model=list[schemas.PatientWithDraft])
@@ -565,8 +759,8 @@ def doctor_list_patients(
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
     log_event(db, "patients.list_viewed", request, doctor=current_doctor)
-    patients = db.query(models.Patient).order_by(models.Patient.created_at.desc(), models.Patient.id.desc()).all()
-    return [_with_draft(db, p) for p in patients]
+    patients = _visible_patients(db, current_doctor).order_by(models.Patient.created_at.desc(), models.Patient.id.desc()).all()
+    return _with_drafts_batch(db, patients)
 
 
 @app.get("/doctor/patients/{patient_id}", response_model=schemas.PatientWithDraft)
@@ -575,7 +769,31 @@ def doctor_get_patient(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
-    return _with_draft(db, _get_patient_or_404(db, patient_id))
+    return _with_draft(db, _get_patient_or_404(db, patient_id, current_doctor))
+
+
+@app.post("/doctor/patients/{patient_id}/transfer", response_model=schemas.PatientWithDraft)
+def transfer_patient(
+    patient_id: int,
+    payload: schemas.TransferRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_doctor: models.Doctor = Depends(get_current_doctor),
+):
+    """Moves a case to another specialty (e.g. a gastro doctor finds it is cardiac). After a transfer
+    a non-admin doctor no longer sees the case. The reason is stored with the case, not in the audit log."""
+    patient = _get_patient_or_404(db, patient_id, current_doctor)
+    old, new = _patient_specialty(patient), payload.specialty
+    if new == old:
+        raise HTTPException(status_code=400, detail=f"The case is already assigned to {old}.")
+    if patient.status in ("approved", "rejected"):
+        raise HTTPException(status_code=409, detail="This case has already been reviewed and can't be transferred.")
+    patient.specialty = new
+    patient.routing_reason = f"Transferred from {old} by {current_doctor.name}: {payload.reason.strip()}"[:200]
+    db.commit()
+    db.refresh(patient)
+    log_event(db, "patient.transferred", request, doctor=current_doctor, patient_id=patient.id, detail=f"{old} -> {new}")
+    return _with_draft(db, patient)
 
 
 @app.post("/doctor/patients/{patient_id}/reset-access-code")
@@ -588,7 +806,7 @@ def reset_access_code(
     """For a patient who lost their code: issues a new one (the old one stops working).
     Codes are stored scrambled, so the old code can't be looked up -- only replaced.
     Staff should confirm the patient's identity (e.g. name + phone number) before sharing it."""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_doctor)
     new_code = generate_access_code()
     patient.access_code_hash = hash_password(normalize_access_code(new_code))
     db.commit()
@@ -610,14 +828,27 @@ def review_draft(
     db: Session = Depends(get_db),
     current_doctor: models.Doctor = Depends(get_current_doctor),
 ):
-    draft = db.query(models.Draft).filter(models.Draft.id == draft_id).first()
+    draft = (
+        db.query(models.Draft)
+        .options(joinedload(models.Draft.approval), joinedload(models.Draft.patient))
+        .filter(models.Draft.id == draft_id)
+        .first()
+    )
     if not draft:
         raise HTTPException(status_code=404, detail="Draft not found")
 
     if draft.approval is not None:
         raise HTTPException(status_code=409, detail="This draft has already been reviewed.")
 
-    patient = _get_patient_or_404(db, draft.patient_id)
+    patient = draft.patient
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not _can_access(current_doctor, patient):
+        raise HTTPException(
+            status_code=403,
+            detail=f"This case is assigned to {_patient_specialty(patient)}, outside your specialty "
+                   f"({_doctor_specialty(current_doctor)}). Ask the assigned department, or an admin, to transfer it.",
+        )
     if patient.status != "draft_generated":
         raise HTTPException(status_code=409, detail="This patient's case is not awaiting review.")
 
@@ -643,7 +874,11 @@ def review_draft(
     )
     db.add(approval)
     patient.status = payload.decision
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This draft has already been reviewed.")
     db.refresh(approval)
     log_event(db, f"draft.{payload.decision}", request, doctor=current_doctor, patient_id=patient.id,
               detail=f"draft {draft.id}")

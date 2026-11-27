@@ -1,0 +1,13 @@
+engine,condition,values_correct,values_total,accuracy
+tesseract,blur,159,208,0.7644
+tesseract,clean,174,208,0.8365
+tesseract,jpeg,171,208,0.8221
+tesseract,lowres,180,208,0.8654
+tesseract,noise,0,208,0.0
+tesseract,rotate,171,208,0.8221
+tesseract_median,blur,159,208,0.7644
+tesseract_median,clean,159,208,0.7644
+tesseract_median,jpeg,160,208,0.7692
+tesseract_median,lowres,159,208,0.7644
+tesseract_median,noise,151,208,0.726
+tesseract_median,rotate,119,208,0.5721

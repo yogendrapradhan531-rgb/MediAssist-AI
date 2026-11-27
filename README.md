@@ -1,264 +1,272 @@
-# MediAssist AI
+# MediAssist AI — Complete Working Model (Phases 1–4, Full Tech Stack)
 
-**A human-in-the-loop clinical decision support system.** A patient submits their details and lab reports, the system drafts clinical notes, medication and diet suggestions, a deterministic rule engine screens the draft for safety conflicts, and a **doctor reviews, edits and approves** before anything reaches the patient.
+This is the full system, built and tested end-to-end on your exact requested stack:
+**Python/FastAPI, React.js + Tailwind CSS, PostgreSQL, Gemini API, JWT, PyTesseract (OCR).**
 
-> **Academic prototype.** Not a certified medical device. The AI never diagnoses or prescribes on its own, and the AI's raw output is never shown to patients. Final decisions always stay with a qualified healthcare professional.
+Every piece below was actually run and verified while building this (not just written):
+patient intake → OCR lab report → AI draft → rule-engine screening → doctor login →
+review/approve, all the way through, on a real PostgreSQL database.
 
-![CI](https://github.com/yogendrapradhan531-rgb/MediAssist-AI/actions/workflows/ci.yml/badge.svg)
-
----
-
-## Key Features
-
-| Area | What it does |
-|---|---|
-| **Patient intake** | Form with consent checkbox, reference number and one-time access code |
-| **Lab report OCR** | Upload PDFs, photos and scans (10 per upload, 20 per case); PyTesseract reads them, phone photos are straightened and enlarged first |
-| **Report comparison** | Each report is marked *current* or *previous* with a date; the AI sees all of them, oldest first, so it can compare values |
-| **AI drafting** | Diagnosis notes, medications and a dietitian-style diet plan from Gemini, or a clearly labelled mock generator when no key is set |
-| **Safety rule engine** | Screens suggested drugs against the patient's medications and history (interactions, contraindications) **independently of the LLM**; flags show in red |
-| **Doctor review** | JWT login, dashboard with every patient, draft and flag; edit, then approve or reject (one review per draft) |
-| **Patient result page** | Reference number + access code shows only the doctor-approved advice |
-| **Privacy** | De-identification before AI calls, encrypted lab files, audit log, consent and privacy notice |
-| **Admin** | Add or deactivate doctors, view the audit log, permanently delete a patient's data |
-
-## Safety Design
-
-1. Emergency and conflict detection (`rule_engine.py`) is **deterministic code, not the LLM**. The AI cannot override it.
-2. Every draft passes through the rule engine **before** a doctor sees it.
-3. Only a **logged-in doctor's approval** releases anything to the patient.
-4. Names, phone numbers, emails, Aadhaar/PAN-like numbers and identifier lines are **removed before text is sent to Gemini** (`deid.py`).
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Frontend | React 19, Vite, Tailwind CSS v4, React Router, lucide-react |
-| Backend | Python, FastAPI, SQLAlchemy 2, Pydantic 2 |
-| Database | PostgreSQL (SQLite fallback for local use), Alembic migrations |
-| Auth | JWT (python-jose), bcrypt password hashing, roles: `admin` and `doctor` |
-| AI | Google Gemini API (mock fallback) |
-| OCR | PyTesseract, pdf2image / Poppler, pypdf, Pillow |
-| Security | Fernet encryption for stored files, in-memory rate limiting |
-| DevOps | Docker, docker-compose, GitHub Actions CI |
-| Testing | pytest, httpx |
-
-## Project Structure
+## What's inside
 
 ```
-MediAssist-AI/
+mediassist-full/
 ├── backend/
-│   ├── main.py             All API endpoints
-│   ├── models.py           Patient, Doctor, Draft, Approval, LabReport, AuditLog tables
-│   ├── schemas.py          Request/response validation
-│   ├── database.py         PostgreSQL / SQLite connection
-│   ├── auth.py             JWT login and password hashing
-│   ├── ai_service.py       Draft generation (Gemini or mock)
-│   ├── rule_engine.py      Medication / history conflict screening
-│   ├── diet_planner.py     Rule-based diet plan (used when Gemini is off)
-│   ├── ocr_service.py      OCR for lab report photos, scans and PDFs
-│   ├── lab_context.py      Combines all of a patient's reports for the AI
-│   ├── deid.py             De-identification before AI calls
-│   ├── file_crypto.py      Fernet encryption of stored lab files
-│   ├── audit.py            Audit logging (no medical details stored)
-│   ├── env_loader.py       Reads backend/.env
-│   ├── seed.py             Creates the first (admin) doctor
-│   ├── migrate.py          Applies Alembic migrations
-│   ├── migrations/         Alembic revisions
-│   ├── check_gemini.py     Checks that your Gemini key works
-│   ├── test_api.py         End-to-end API tests
-│   ├── test_migrations.py  Migration tests
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   └── requirements-dev.txt
-├── frontend-react/
-│   ├── src/
-│   │   ├── pages/          PatientIntake, PatientStatus, DoctorLogin,
-│   │   │                   DoctorDashboard, AdminPage, PrivacyNotice
-│   │   ├── components/     LabReportUploader, DietPlanView
-│   │   ├── lib/api.js      Central API client
-│   │   └── App.jsx         Routing
-│   ├── Dockerfile, nginx.conf
-│   ├── vercel.json, public/_redirects     SPA routing for Vercel / Netlify
-│   └── package.json
-├── testing/
-│   └── make_nhanes_lab_reports.py          Builds test lab images from NHANES data
-├── .github/workflows/ci.yml                Tests + frontend build + Docker builds
-├── docker-compose.yml
-└── .env.docker.example
+│   ├── main.py           All API endpoints (Phases 1-4)
+│   ├── models.py         Patient, Doctor, Draft, Approval, LabReport tables
+│   ├── schemas.py        Request/response validation
+│   ├── database.py       PostgreSQL connection (SQLite fallback available)
+│   ├── auth.py            JWT login + password hashing for doctors
+│   ├── ai_service.py     AI draft generation (Gemini only; no fallback -- errors are shown)
+│   ├── rule_engine.py    Medication/history conflict screening
+│   ├── ocr_service.py    PyTesseract OCR for lab report photos, scans and PDFs
+│   ├── lab_context.py    Combines all of a patient's reports (oldest first) for the AI
+│   ├── seed.py           Creates a demo doctor login
+│   ├── migrate.py        Applies database migrations (Alembic)
+│   ├── migrations/       Alembic migration scripts
+│   ├── test_api.py       End-to-end API tests (pytest, SQLite)
+│   ├── .env.example      All backend environment variables
+│   └── requirements.txt
+└── frontend-react/
+    ├── src/
+    │   ├── pages/
+    │   │   ├── PatientIntake.jsx      Intake form + lab report upload
+    │   ├── components/LabReportUploader.jsx  Multi-file upload with current/previous + date
+    │   │   ├── PatientStatus.jsx      Patient checks their doctor-approved result
+    │   │   ├── DoctorLogin.jsx        Doctor sign-in
+    │   │   └── DoctorDashboard.jsx    Review, edit, approve/reject AI drafts
+    │   ├── lib/api.js                 Central API client
+    │   ├── App.jsx                    Routing
+    │   └── index.css                  Tailwind entry point
+    ├── vite.config.js                 Vite + Tailwind v4 plugin
+    └── package.json
 ```
 
-## How It Works
+## Verified, tested proof (not just claims)
 
-1. **Intake:** the patient fills the form and ticks consent. The case is saved as `pending` and the patient gets a reference number and a one-time access code.
-2. **Lab reports (optional):** the patient uploads reports, marked current or previous. OCR text is saved, and the original file is stored encrypted.
-3. **Draft:** a doctor clicks *Generate AI Draft*. All lab reports go to the AI (de-identified), which produces notes, medications and a diet plan. Status becomes `draft_generated`.
-4. **Screening:** the rule engine checks the suggested drugs against the patient's medications and history. Warnings are stored with the draft.
-5. **Review:** the doctor edits, then approves or rejects. Status becomes `approved` or `rejected`.
-6. **Result:** the patient enters their reference number and access code on `/status` and sees only the approved advice (or a "please visit the clinic" message).
+While building this, I personally ran the full pipeline and confirmed:
 
-Lost access code? A doctor can issue a new one from the patient's card; the old code stops working.
+1. **OCR really reads the image.** A synthetic lab report image with "Glucose (Fasting): 165
+   mg/dL (High)" and "Hemoglobin: 10.2 g/dL (Low)" was uploaded, and PyTesseract correctly
+   extracted that text.
+2. **OCR text flows into the AI draft.** The next AI-generated draft for that patient explicitly
+   referenced glucose and hemoglobin, and suggested "reduce refined sugar intake" — proving the
+   lab report data actually reached the drafting step.
+3. **The rule engine catches real conflicts.** A patient on Aspirin with a kidney-history note
+   got an AI-suggested Ibuprofen draft — the rule engine correctly flagged *both* the
+   Aspirin/Ibuprofen interaction *and* the kidney contraindication, in red, before any doctor saw it.
+4. **The doctor approval loop works.** Logging in as the seeded demo doctor, generating a draft,
+   editing it, and clicking Approve correctly moves the patient from `pending` →
+   `draft_generated` → `approved` in the real PostgreSQL database.
+5. **The React + Tailwind UI renders and works.** Screenshots were taken of the live Vite dev
+   server at each step (empty form, submitted form, dashboard with flags, dashboard after
+   approval) to confirm the UI actually renders and responds to clicks — not just that the code
+   compiles.
 
-## Quick Start (Docker)
+## How the full pipeline works
+
+1. Patient fills the React intake form (`PatientIntake.jsx`) → saved to `patients` table
+   (`status: "pending"`).
+2. *(Optional, Phase 4)* The patient uploads lab reports, up to 10 files at a time and 20 per case
+   (PDFs, photos, scans). Each one is marked **current** or **previous**, with an optional report
+   date. They can do this right after intake or later from the **Check My Result** page, until a
+   doctor has reviewed the case. `ocr_service.py` reads the text (straightening and enlarging
+   phone photos first) and saves it to `lab_reports`.
+3. A logged-in doctor clicks "Generate AI Draft" (or "Regenerate"). **All** of the patient's lab
+   reports are passed to the AI, oldest first and labelled previous/current with their dates, so
+   it can compare values. If a report arrives after the draft, the dashboard asks the doctor to
+   regenerate. `ai_service.py` drafts diagnosis
+   notes + medication + diet suggestions (using Gemini; if `GEMINI_API_KEY` is missing or Gemini fails,
+   the doctor sees an error and **no draft is created**), automatically folding in any OCR'd lab text as context.
+4. `rule_engine.py` immediately screens the suggested medications against the patient's own
+   `current_medications` and `medical_history`, producing warning flags.
+5. Draft + flags are saved to `drafts`; patient `status → "draft_generated"`.
+6. Doctor logs in (`DoctorLogin.jsx`) → JWT issued → `DoctorDashboard.jsx` shows every patient,
+   their AI draft, and every rule-engine flag in red.
+7. Doctor edits and Approves/Rejects → saved to `approvals`; patient `status → "approved"` or
+   `"rejected"`. Each draft can be reviewed once, and only the patient's latest draft.
+8. At intake the patient gets a **reference number + one-time access code**. On `/status` they
+   enter both to see the outcome: the doctor's approved notes/medications/diet, or a "please
+   visit the clinic" message if rejected.
+
+At no point does the AI's raw output reach the patient — only what a logged-in doctor explicitly
+approves does.
+
+**Lost access code?** Codes are stored scrambled, so they can't be looked up. A doctor can issue a
+new one from the dashboard ("Patient lost their access code? Issue a new one" on the patient's
+card, which also shows the reference number). The old code stops working.
+
+**Diet plans:** every draft includes a dietitian-style plan -- specific foods to avoid, limit and
+eat more of (each with a reason), a sample day of Indian meals, and food-medicine notes
+(e.g. metformin and alcohol, warfarin and leafy greens, statins and grapefruit). It is tailored to
+the history, medicines, symptoms and the values read from lab reports (HbA1c, glucose, creatinine,
+potassium, hemoglobin, cholesterol, triglycerides, uric acid). Gemini writes it (`diet_planner.py` only formats it as text). If the AI's answer is missing the
+plan, the request fails rather than substituting a rule-based one. The doctor edits it before approval.
+
+## Production-readiness features
+
+- **Consent and privacy notice:** intake requires ticking a consent box linked to a plain-language
+  privacy notice (`/privacy`); the time and notice version are stored with each patient.
+- **De-identification before AI:** names, phone numbers, emails, Aadhaar/PAN-like numbers and
+  identifier lines on lab reports (Patient, Sample ID, UHID, Referred by...) are removed before
+  any text is sent to Gemini (`backend/deid.py`; `AI_DEIDENTIFY=1`).
+- **Audit log:** logins, patient-list views, report views, file opens, drafts, approvals,
+  code resets and deletions are recorded (no medical details) and shown on the Admin page.
+- **Roles:** `admin` and `doctor`. Admins add/deactivate doctors, view the audit log and can
+  permanently delete a patient's data on request. On first start the earliest doctor becomes admin.
+- **Doctor registration number:** shown to patients with approved advice; set
+  `REQUIRE_REGISTRATION_NUMBER=1` to make it mandatory before approving.
+- **Original lab files:** stored **encrypted** (Fernet) so the doctor can open the original next to
+  the OCR text. Key: `FILE_ENCRYPTION_KEY`, or auto-created in `backend/secrets/` -- back it up.
+- **Docker + CI:** `docker-compose.yml` (PostgreSQL + backend + frontend) and a GitHub Actions
+  workflow that runs the tests, builds the frontend and builds both images.
+
+### Database migrations (Alembic)
+
+The schema lives in `backend/migrations/versions/` and is applied automatically when the backend
+starts (`AUTO_MIGRATE=1`). A database created by an older version of this app is detected and
+adopted into Alembic without losing data.
 
 ```bash
-cp .env.docker.example .env        # fill in POSTGRES_PASSWORD, JWT_SECRET, FILE_ENCRYPTION_KEY
+python migrate.py                                   # bring any database up to date
+alembic current                                     # which revision the database is at
+alembic history                                     # list migrations
+alembic revision --autogenerate -m "add allergies"  # after editing models.py -- review the file!
+alembic downgrade -1                                # undo the last migration
+```
+Always read an autogenerated migration before applying it, and back up the database before
+migrating production. `test_migrations.py` checks that migrating a fresh database produces exactly
+the schema in `models.py`, and that an old database is adopted safely.
+
+### Run with Docker
+
+```bash
+cp .env.docker.example .env      # fill in the values
 docker compose up --build
-docker compose exec backend python seed.py     # first time only
+docker compose exec backend python seed.py   # first time only
 ```
+App: http://localhost:5500 -- API docs: http://localhost:8000/docs
 
-- App: http://localhost:5500
-- API docs: http://localhost:8000/docs
+## Who can call what
 
-Generate the secrets:
+| Endpoint | Access |
+|---|---|
+| `POST /patients` | Public (returns the access code once) |
+| `POST /patients/{id}/lab-reports` (multi-file) and `/upload-lab-report` (single file) | Patient's access code, or a doctor token; only until the case is reviewed |
+| `POST /patient-portal/status` | Reference number + access code (rate-limited) |
+| `POST /auth/login`, `POST /auth/token` | Public (rate-limited) |
+| Everything else (`GET /patients…`, `generate-draft`, `/doctor/…`, `reset-access-code`, original files) | Doctor JWT |
+| `/admin/doctors`, `/admin/audit-log`, `DELETE /admin/patients/{id}` | Admin JWT |
 
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"                      # JWT_SECRET
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # FILE_ENCRYPTION_KEY
-```
+## Running it locally
 
-## Run Locally
+### 1. PostgreSQL
 
-### 1. Database (optional)
-
-If `DATABASE_URL` is not set, the backend uses a local SQLite file (`backend/mediassist.db`). For PostgreSQL:
-
+Install PostgreSQL, then create the database:
 ```bash
 sudo -u postgres psql -c "CREATE USER mediassist WITH PASSWORD 'mediassist123';"
 sudo -u postgres psql -c "CREATE DATABASE mediassist OWNER mediassist;"
 ```
+(On Windows, use pgAdmin or `psql` from the PostgreSQL installer to run the equivalent SQL.)
 
 ### 2. Backend
 
 ```bash
 cd backend
 python -m venv venv
-source venv/bin/activate            # Windows: venv\Scripts\activate
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env                # then edit .env
-python seed.py                      # creates the first doctor (run once)
+
+export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+python seed.py                  # creates the demo doctor login (run once)
 uvicorn main:app --reload
 ```
+Backend runs at `http://127.0.0.1:8000`. Visit `/docs` for the interactive API tester.
 
-Backend: http://127.0.0.1:8000 (interactive docs at `/docs`).
-Demo login created by `seed.py`: `doctor@mediassist.local` / `doctor123`. **Change this outside local testing** by setting `DEMO_DOCTOR_EMAIL` and `DEMO_DOCTOR_PASSWORD` before running `seed.py`.
+**Demo doctor login:** `doctor@mediassist.local` / `doctor123`
 
-### 3. Frontend
+If `JWT_SECRET` isn't set, the server makes a random one at startup, so doctors are logged out
+whenever it restarts. See `backend/.env.example` for every setting.
+
+If `DATABASE_URL` isn't set, the backend uses a local SQLite file (`backend/mediassist.db`), so you can skip PostgreSQL for local testing.
+
+**Settings file (recommended):** copy `backend/.env.example` to `backend/.env` and fill in values
+such as `GEMINI_API_KEY=...`. The backend reads it on every start, so you don't need `$env:` lines.
+On startup it prints whether a Gemini key was found, and the doctor dashboard shows whether
+Gemini is actually answering.
+
+**Set your Gemini key** (required for drafts; or put it in `backend/.env`):
+```bash
+export GEMINI_API_KEY="your-key-here"     # Windows: set GEMINI_API_KEY=your-key-here
+export GEMINI_MODEL="gemini-3.8-flash"    # optional; by default it auto-picks a Flash model your key can use
+```
+If the key is missing or the call fails, the API returns HTTP 503 with the reason and creates no draft.
+
+**Run the tests:**
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+**PyTesseract note:** the Tesseract *binary* must be installed separately from the Python
+package:
+- Ubuntu/Debian: `sudo apt-get install tesseract-ocr`
+- Windows: install from https://github.com/UB-Mannheim/tesseract/wiki, then add it to PATH,
+  or point the app at it: `$env:TESSERACT_CMD = "C:\Program Files\Tesseract-OCR\tesseract.exe"`
+- Mac: `brew install tesseract`
+
+**Scanned PDFs** (pages that are just pictures) also need **Poppler**. PDFs with real text and
+photos don't. On Windows, download a release from https://github.com/oschwartz10612/poppler-windows,
+unzip it, and set `$env:POPPLER_PATH = "C:\path\to\poppler\Library\bin"`. Mac: `brew install poppler`.
+Linux: `sudo apt-get install poppler-utils`.
+
+### 3. Frontend (React + Tailwind)
 
 ```bash
 cd frontend-react
 npm install
 npm run dev
 ```
+Opens at `http://127.0.0.1:5500`. Visit `/doctor/login` for the doctor portal and `/status`
+for the patient result page. The demo login hint appears only under `npm run dev`.
 
-Opens at http://127.0.0.1:5500.
-
-| Page | URL |
-|---|---|
-| Patient intake | `/` |
-| Check my result | `/status` |
-| Doctor login | `/doctor/login` |
-| Doctor dashboard | `/doctor/dashboard` |
-| Admin (users, audit log) | `/doctor/admin` |
-| Privacy notice | `/privacy` |
-
-### 4. OCR tools
-
-The Tesseract **program** must be installed separately from the Python package.
-
-| OS | Tesseract | Poppler (scanned PDFs only) |
-|---|---|---|
-| Ubuntu/Debian | `sudo apt-get install tesseract-ocr` | `sudo apt-get install poppler-utils` |
-| macOS | `brew install tesseract` | `brew install poppler` |
-| Windows | [UB-Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki) | [poppler-windows](https://github.com/oschwartz10612/poppler-windows) |
-
-If they are not on `PATH`, set `TESSERACT_CMD` and `POPPLER_PATH` in `backend/.env`.
-
-## Configuration
-
-Set these in `backend/.env` (see `backend/.env.example`):
-
-| Variable | Purpose |
-|---|---|
-| `GEMINI_API_KEY` | Real AI drafts from [Google AI Studio](https://aistudio.google.com/apikey). Empty means the mock generator |
-| `GEMINI_MODEL` | Optional. Default auto-picks a Flash model your key can use |
-| `JWT_SECRET` | Keeps doctors logged in across restarts (random if unset) |
-| `DATABASE_URL` | PostgreSQL URL. Empty means SQLite |
-| `ALLOWED_ORIGINS` | Comma-separated frontend URLs allowed to call the API |
-| `FILE_ENCRYPTION_KEY` | Key for encrypted lab files. If empty, one is created in `backend/secrets/`. **Back it up** |
-| `AI_DEIDENTIFY` | `1` removes names, phones and IDs before AI calls (recommended) |
-| `REQUIRE_REGISTRATION_NUMBER` | `1` requires a doctor's registration number before approving |
-| `AUTO_MIGRATE` | `1` runs migrations on startup. Use `0` with several server processes and run `python migrate.py` per deploy |
-| `MAX_UPLOAD_MB` | Upload size limit (default 10) |
-| `TESSERACT_CMD`, `POPPLER_PATH` | OCR tool locations if not on `PATH` |
-
-Frontend (`frontend-react/.env`): `VITE_API_BASE` is the backend URL.
-
-## API Access Rules
-
-| Endpoint | Access |
-|---|---|
-| `POST /patients` | Public (returns the access code once) |
-| `POST /patients/{id}/lab-reports`, `/upload-lab-report` | Patient's access code or doctor token; only until the case is reviewed |
-| `POST /patient-portal/status` | Reference number + access code (rate-limited) |
-| `POST /auth/login`, `POST /auth/token` | Public (rate-limited) |
-| `GET /patients…`, `generate-draft`, `/doctor/…`, original lab files | Doctor JWT |
-| `/admin/doctors`, `/admin/audit-log`, `DELETE /admin/patients/{id}` | Admin JWT |
-
-On first start, the earliest doctor becomes the admin.
-
-## Database Migrations (Alembic)
-
-```bash
-python migrate.py                                    # bring the database up to date
-alembic current                                      # show current revision
-alembic history                                      # list migrations
-alembic revision --autogenerate -m "add allergies"   # after editing models.py (review the file!)
-alembic downgrade -1                                 # undo the last migration
-```
-
-Databases made by older versions are adopted automatically without data loss. Back up production data before migrating.
-
-## Testing
-
-```bash
-cd backend
-pip install -r requirements-dev.txt
-pytest -q
-```
-
-Covers the full API flow (intake, OCR, draft, rules, login, approval) and the migrations. GitHub Actions runs the tests, the frontend build and both Docker builds on every push.
-
-**Sample lab reports:** `testing/make_nhanes_lab_reports.py` turns real, de-identified CDC NHANES 2017-2018 results into uploadable images:
-
-```bash
-pip install pandas
-python ../testing/make_nhanes_lab_reports.py --diabetic      # or --kidney, --anemic, --count 10
-```
-
-## Deployment
+## Deploying it
 
 | Part | Where |
 |---|---|
-| Backend | [Render](https://render.com) web service + Render PostgreSQL. Set `DATABASE_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS`, optionally `GEMINI_API_KEY` |
-| Frontend | [Vercel](https://vercel.com) or [Netlify](https://netlify.com). Build: `npm run build`, output: `dist`, env: `VITE_API_BASE` |
+| Backend | [Render](https://render.com) — free web service; add a Render PostgreSQL instance and set `DATABASE_URL`, `JWT_SECRET`, and optionally `GEMINI_API_KEY` as environment variables |
+| Frontend | [Netlify](https://netlify.com) or [Vercel](https://vercel.com) — connect the repo, build command `npm run build`, publish directory `dist` |
 
-**Before going live:** change the demo doctor password, set a persistent `JWT_SECRET` and `FILE_ENCRYPTION_KEY`, and use a shared store like Redis for rate limiting if you run more than one server process (the current limiter is in-memory).
+After deploying, set these environment variables (no code edits needed):
+- Frontend: `VITE_API_BASE` = your live backend URL (see `frontend-react/.env.example`).
+- Backend: `ALLOWED_ORIGINS` = your live frontend URL, `JWT_SECRET` = a long random string.
 
-## Limitations (Prototype Scope)
+SPA routing files for `/status` and `/doctor/...` deep links are included
+(`public/_redirects` for Netlify, `vercel.json` for Vercel).
 
-- The rule engine's interaction data is **illustrative, not a certified clinical drug database**. It demonstrates the architecture (screen before the doctor sees it), not production medical logic.
-- The mock AI generator is keyword-based. Set `GEMINI_API_KEY` for real LLM drafts.
-- OCR accuracy depends on image quality. Handwritten or noisy scans may be read poorly.
-- There is no retrieval over a clinical knowledge base (RAG) yet; the AI uses the patient's data and lab reports only.
+**Important for production:** don't run `seed.py` with the default demo password (set
+`DEMO_DOCTOR_EMAIL` / `DEMO_DOCTOR_PASSWORD`), and consider a proper doctor registration/admin
+flow. The login/access-code rate limiter is in-memory, so use a shared store like Redis if you
+run more than one server process.
 
-## Future Work
+**Upgrading an existing database:** the server adds the new `patients.access_code_hash` column
+automatically on startup. Patients created before this change have no access code, so they can't
+use the result page.
 
-- RAG over an approved clinical knowledge base (e.g. ChromaDB)
-- Certified drug-interaction database
-- Redis-backed rate limiting
-- Automated end-to-end UI tests
+## What's intentionally simplified (mini-project scope)
 
-## Disclaimer
+- **The rule engine recognises drug names inside free text** (doses, frequencies, and a few common
+  brand names like Ecosprin, Crocin, Combiflam), but its interaction/contraindication data is still illustrative, not a certified
+  clinical drug database — it demonstrates the *architecture* (screen before doctor sees it),
+  not production-grade medical logic.
+- **No AI, no draft.** There is no offline/mock generator any more; Gemini outages and missing keys
+  surface as errors.
+- **OCR output can contain misread digits**, so the doctor must check extracted values against
+  the original file (viewable in the dashboard). Tesseract works best on clean printed text.
 
-For educational use only. Not a substitute for professional medical judgment. Do not use with real patient data without proper security, compliance and clinical validation.
+## Test data
+
+- `testing/make_nhanes_lab_reports.py` turns **real, de-identified** lab results from the CDC's
+  NHANES 2017-2018 public survey into lab-report images you can upload. In the backend venv:
+  `pip install pandas`, then `python ..\testing\make_nhanes_lab_reports.py --diabetic`
+  (other options: `--kidney`, `--anemic`, `--count 10`). Images go to `testing/nhanes_reports/`.

@@ -3,14 +3,17 @@ import { Link } from "react-router-dom";
 import { Stethoscope, KeyRound } from "lucide-react";
 import { api } from "../lib/api";
 import LabReportUploader from "../components/LabReportUploader";
+import { useSpecialties } from "../lib/useSpecialties";
 
 export default function PatientIntake() {
+  const specialties = useSpecialties();
   const [form, setForm] = useState({
     full_name: "",
     age: "",
     gender: "",
     contact_number: "",
     symptoms: "",
+    specialty: "",
     medical_history: "",
     current_medications: "",
   });
@@ -38,6 +41,7 @@ export default function PatientIntake() {
         gender: "",
         contact_number: "",
         symptoms: "",
+        specialty: "",
         medical_history: "",
         current_medications: "",
       });
@@ -110,6 +114,17 @@ export default function PatientIntake() {
             />
           </Field>
 
+          <Field label="Department (optional)">
+            <select value={form.specialty} onChange={update("specialty")} className="input">
+              <option value="">Not sure &ndash; route my case automatically</option>
+              {specialties.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </Field>
+
           <Field label="Medical History (optional)">
             <textarea
               rows={2}
@@ -171,6 +186,10 @@ export default function PatientIntake() {
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-slate-700">
               <dt>Reference number</dt>
               <dd className="font-mono font-bold text-slate-900">{submitted.id}</dd>
+              <dt>Sent to</dt>
+              <dd className="font-semibold text-slate-900" title={submitted.routing_reason}>
+                {submitted.specialty} doctors
+              </dd>
               <dt>Access code</dt>
               <dd className="font-mono font-bold text-slate-900 tracking-wider">{submitted.access_code}</dd>
             </dl>

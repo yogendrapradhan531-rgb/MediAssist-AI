@@ -35,7 +35,7 @@ if before:
 
 key = os.getenv("GEMINI_API_KEY", "").strip()
 if not key:
-    print("\nRESULT: no API key -> drafts use the offline mock generator.")
+    print("\nRESULT: no API key -> AI drafts are disabled (there is no offline substitute).")
     print("Fix: put GEMINI_API_KEY=your-key in .env (no spaces, no quotes), save, restart the backend.")
     sys.exit(1)
 if not key.startswith("AIza"):
